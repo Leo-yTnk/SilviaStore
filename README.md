@@ -10,6 +10,15 @@ No Controle de Vendas, use **Ver exemplo** para explorar o painel sem um CSV rea
 
 Os dados ficam na memória da página e se encerram ao recarregar. Os campos de conferência por dia e por meio são independentes. Arquivos da operação e dados pessoais devem ficar fora do repositório.
 
+## Resumo de vendas com Gemini
+
+1. Crie uma chave na área de [chaves do Google AI Studio](https://aistudio.google.com/apikey).
+2. Na raiz do projeto, crie um arquivo local chamado `.env` e adicione `GEMINI_API_KEY=sua_chave`. O arquivo é ignorado pelo Git. Guarde a chave no computador que executa o servidor.
+3. Com Node.js 22 ou superior, execute `node server.mjs` na raiz e abra [Loja Silvia no servidor local](http://127.0.0.1:4173/).
+4. Importe um CSV ou abra o exemplo. Volte à Visão geral e clique em **Gerar resumo**.
+
+O botão envia ao Gemini a contagem de vendas e os totais de valor bruto, líquido e taxas, com a cobertura desses campos. O CSV e os registros individuais ficam no navegador. O servidor atende apenas no próprio computador. Para uso em equipe, o Gemini precisa de um servidor autenticado com a chave configurada no ambiente.
+
 ## Sistema visual
 
 Inter é usada no corpo e nos controles. Inter Tight é usada nos títulos. As fontes variáveis são importadas por `styles/fonts.css`, com arquivos locais e licenças SIL Open Font License em `assets/fonts/`.

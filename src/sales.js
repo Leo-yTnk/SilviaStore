@@ -173,6 +173,7 @@ function applyImport(result, demo = false) {
   if (result.invalid) messages.push(result.invalid + " linha(s) com formato, meio ou valor bruto inválido.");
   if (result.noStatus && !demo) messages.push("CSV sem coluna Status. Confira se ele contém apenas vendas confirmadas.");
   notice(messages.join(" "), !sales.length);
+  document.dispatchEvent(new Event("sales-report-changed"));
 }
 
 function cell(row, value, numeric = false, heading = false) {
@@ -578,6 +579,7 @@ $("clear").addEventListener("click", () => {
   $("period").textContent = "Acompanhe vendas e recebimentos.";
   $("clear").hidden = true;
   notice("");
+  document.dispatchEvent(new Event("sales-report-changed"));
   $("browse").focus();
 });
 $("file").addEventListener("change", async () => {

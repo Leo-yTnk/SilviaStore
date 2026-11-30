@@ -2,3 +2,4 @@
 *.cds
 *.xml
 node_modules/
+.env

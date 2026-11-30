@@ -5,13 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark light">
   <meta name="theme-color" content="#101116">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'none'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
   <title>Visão geral · Loja Silvia</title>
   <script src="src/theme.js"></script>
   <link rel="stylesheet" href="styles/system.css">
   <link rel="stylesheet" href="styles/sales.css">
   <script src="src/shell.js" defer></script>
   <script src="src/sales.js" defer></script>
+  <script src="src/summary.js" defer></script>
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" class="icon-library" aria-hidden="true"><symbol id="i-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
@@ -56,6 +57,17 @@
             <div class="art-grid"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
           </div>
         </article>
+        <section class="panel gemini-summary" aria-labelledby="gemini-title">
+          <div class="gemini-summary-heading">
+            <div>
+              <h2 id="gemini-title">Resumo de vendas com Gemini</h2>
+              <p class="muted">O Gemini recebe apenas os totais do relatório aberto.</p>
+            </div>
+            <button class="button" id="gemini-generate" type="button" disabled>Gerar resumo</button>
+          </div>
+          <p class="muted" id="gemini-status" role="status">Importe um relatório ou abra o exemplo para gerar o resumo.</p>
+          <p id="gemini-result" hidden></p>
+        </section>
         <section class="section-block" aria-labelledby="tasks-title">
           <h2 id="tasks-title">Rotinas de vendas</h2>
           <div class="shortcut-grid">
