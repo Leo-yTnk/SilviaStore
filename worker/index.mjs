@@ -180,10 +180,11 @@ async function handleAuth(request, env, path) {
     if (!response.ok) return json(502, { error: "Não foi possível configurar o autenticador." });
     const factor = await response.json();
     if (!uuid.test(factor.id) || typeof factor.totp?.secret !== "string") throw new Error("Fator inválido.");
-    const qrCode = factor.totp.qr_code;
-    const qr = typeof qrCode === "string" && qrCode.trimStart().startsWith("<svg") ?
-      "data:image/svg+xml;charset=utf-8," + encodeURIComponent(qrCode) :
-      typeof qrCode === "string" && qrCode.startsWith("data:image/svg+xml;") ? qrCode : null;
+    const qrCode = typeof factor.totp.qr_code === "string" ? factor.totp.qr_code.trim() : "";
+    // Supabase Auth returns an SVG document with an XML declaration and a generator comment.
+    const svgDocument = /^(?:<\?xml[^?]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg(?=[\s>])/;
+    const qr = svgDocument.test(qrCode) ? "data:image/svg+xml;charset=utf-8," + encodeURIComponent(qrCode) :
+      /^data:image\/svg\+xml[;,]/i.test(qrCode) ? qrCode : null;
     return json(200, { factorId: factor.id, secret: factor.totp.secret, qr });
   }
 

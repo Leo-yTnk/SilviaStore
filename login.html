@@ -23,10 +23,11 @@
     <button class="button primary" id="enroll" type="button" hidden>Configurar autenticador</button>
     <form id="verify-form" hidden>
       <div id="setup" hidden>
-        <p>Escaneie o QR code com seu aplicativo autenticador ou use a chave de configuração manual.</p>
+        <p id="setup-instructions">Escaneie o QR code com seu aplicativo autenticador ou adicione a conta manualmente.</p>
         <img id="qr-code" width="180" height="180" alt="QR code para configurar o autenticador" hidden>
         <details>
           <summary>Chave de configuração manual</summary>
+          <p>No aplicativo autenticador, adicione uma conta baseada em tempo com o nome Loja Silvia e a chave abaixo. Depois, digite aqui o código de seis dígitos que o aplicativo gerar.</p>
           <code id="setup-key"></code>
         </details>
       </div>

@@ -59,9 +59,17 @@ enroll.addEventListener("click", () => {
     document.getElementById("setup").hidden = false;
     document.getElementById("setup-key").textContent = result.secret;
     const qrCode = document.getElementById("qr-code");
+    const showManualSetup = () => {
+      qrCode.hidden = true;
+      document.querySelector("#setup details").open = true;
+      document.getElementById("setup-instructions").textContent = "Use a chave abaixo para configurar seu aplicativo autenticador.";
+    };
     if (result.qr) {
+      qrCode.addEventListener("error", showManualSetup, { once: true });
       qrCode.src = result.qr;
       qrCode.hidden = false;
+    } else {
+      showManualSetup();
     }
     showVerification(result.factorId);
   });
