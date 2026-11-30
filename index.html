@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#101116">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Visão geral · Loja Silvia</title>
+  <script src="src/theme.js"></script>
+  <link rel="stylesheet" href="styles/system.css">
+  <link rel="stylesheet" href="styles/sales.css">
+  <script src="src/shell.js" defer></script>
+  <script src="src/sales.js" defer></script>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" class="icon-library" aria-hidden="true"><symbol id="i-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+<symbol id="i-sales" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v14a2 2 0 0 0 2 2h14M8 15l4-5 4 2 4-6"/><path d="M16.5 6H20v3.5"/></symbol>
+<symbol id="i-upload" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m-4 4 4-4 4 4M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></symbol>
+<symbol id="i-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
+<symbol id="i-box" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m3 7 9-4 9 4v10l-9 4-9-4V7Zm0 0 9 4 9-4m-9 4v10M7.5 5l9 4"/></symbol>
+<symbol id="i-calendar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4m8-4v4m-8 7h2m4 0h2m-8 3h2"/></symbol>
+<symbol id="i-document" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6"/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v2"/></symbol></svg>
+  <a class="skip-link" href="#conteudo">Ir para o conteúdo</a>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand" href="#inicio" aria-label="Loja Silvia, visão geral">
+        <span class="brand-mark" aria-hidden="true">S</span>
+        <span>Loja Silvia<small>Plataforma de gestão</small></span>
+      </a>
+      <nav class="primary-nav" aria-label="Módulos">
+        <a class="nav-link" href="#inicio" data-route="inicio" aria-current="page"><svg class="icon " aria-hidden="true"><use href="#i-home"></use></svg> <span>Visão geral</span></a>
+        <a class="nav-link" href="#vendas" data-route="vendas"><svg class="icon " aria-hidden="true"><use href="#i-sales"></use></svg> <span>Controle de Vendas</span></a>
+      </nav>
+      <button type="button" class="theme-toggle" id="theme-toggle" aria-pressed="false">
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"/></svg>
+        <span>Modo claro</span>
+      </button>
+      <div class="sidebar-foot"><svg class="icon " aria-hidden="true"><use href="#i-lock"></use></svg> Processamento local</div>
+    </aside>
+    <main id="conteudo" class="main-area" tabindex="-1">
+      <section class="view" id="overview-view" aria-labelledby="overview-title">
+        <header class="page-heading">
+          <h1 id="overview-title" tabindex="-1">Visão geral</h1>
+          <p class="subtitle muted">Acompanhe a operação da Loja Silvia.</p>
+        </header>
+        <article class="feature">
+          <div class="feature-copy">
+            <span class="tile-icon"><svg class="icon " aria-hidden="true"><use href="#i-sales"></use></svg></span>
+            <h2>Controle de Vendas</h2>
+            <p>Importe o relatório da operadora e confira quanto a loja vendeu, quando deve receber e o que já entrou.</p>
+            <a class="button primary" href="#vendas">Abrir Controle de Vendas <svg class="icon " aria-hidden="true"><use href="#i-arrow"></use></svg></a>
+          </div>
+          <div class="feature-art" aria-hidden="true">
+            <div class="art-grid"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          </div>
+        </article>
+        <section class="section-block" aria-labelledby="tasks-title">
+          <h2 id="tasks-title">Rotinas de vendas</h2>
+          <div class="shortcut-grid">
+            <a class="panel shortcut" href="#vendas" data-sales-action="import">
+              <span class="tile-icon blue"><svg class="icon " aria-hidden="true"><use href="#i-upload"></use></svg></span><span><strong>Importar relatório</strong><small>Selecione o CSV da operadora.</small></span><svg class="icon chevron" aria-hidden="true"><use href="#i-arrow"></use></svg>
+            </a>
+            <a class="panel shortcut" href="#vendas" data-sales-action="demo">
+              <span class="tile-icon violet"><svg class="icon " aria-hidden="true"><use href="#i-calendar"></use></svg></span><span><strong>Explorar um exemplo</strong><small>Veja o painel com dados fictícios.</small></span><svg class="icon chevron" aria-hidden="true"><use href="#i-arrow"></use></svg>
+            </a>
+          </div>
+        </section>
+        <section class="section-block" aria-labelledby="roadmap-title">
+          <h2 id="roadmap-title">Módulos planejados</h2>
+          <ul class="panel grouped">
+            <li><span class="tile-icon amber"><svg class="icon " aria-hidden="true"><use href="#i-box"></use></svg></span><span><strong>Produtos e estoque</strong><small>Catálogo, entradas, saídas e reposição.</small></span></li>
+            <li><span class="tile-icon green"><svg class="icon " aria-hidden="true"><use href="#i-document"></use></svg></span><span><strong>Compras e fornecedores</strong><small>Notas de entrada e histórico de compras.</small></span></li>
+            <li><span class="tile-icon violet"><svg class="icon " aria-hidden="true"><use href="#i-sales"></use></svg></span><span><strong>Financeiro</strong><small>Fluxo de caixa e fechamento por período.</small></span></li>
+          </ul>
+        </section>
+      </section>
+      <section class="view" id="sales-view" aria-labelledby="page-title" hidden>
+  <section class="toolbar page-heading" id="visao" aria-labelledby="page-title">
+    <div class="spread">
+      <div><h1 id="page-title" tabindex="-1">Controle de Vendas</h1><p class="muted subtitle" id="period">Acompanhe vendas e recebimentos.</p></div>
+      <div class="actions">
+        <button id="clear" type="button" hidden>Limpar relatório</button>
+        <button class="primary" id="browse" type="button"><svg class="icon " aria-hidden="true"><use href="#i-upload"></use></svg> Importar CSV</button>
+        <input id="file" type="file" accept=".csv,text/csv" hidden>
+      </div>
+    </div>
+    <p id="notice" class="muted" role="status" aria-live="polite" hidden></p>
+  </section>
+  <nav class="segmented sales-sections" id="sections" aria-label="Seções de vendas" hidden>
+    <a href="#vendas" aria-current="location">Resumo</a>
+    <a href="#recebimentos">Recebimentos</a>
+    <a href="#conferencia">Conferência</a>
+    <a href="#regras">Taxas e prazos</a>
+  </nav>
+  <section id="start" class="panel empty-start" aria-labelledby="start-title">
+    <div><span class="tile-icon empty-icon"><svg class="icon " aria-hidden="true"><use href="#i-document"></use></svg></span>
+      <h2 id="start-title">Importe seu relatório de vendas</h2>
+      <p class="muted">Use o CSV da operadora para somar as vendas por meio de pagamento e acompanhar o que deve cair em cada dia.</p>
+      <div class="actions empty-actions"><button class="primary" type="button" id="browse-empty"><svg class="icon " aria-hidden="true"><use href="#i-upload"></use></svg> Selecionar arquivo</button><button type="button" id="demo">Ver exemplo</button></div>
+    </div>
+  </section>
+  <p id="demo-flag" class="demo-flag" hidden>Modo exemplo · Os valores exibidos são fictícios.</p>
+  <div id="dashboard" class="dashboard" tabindex="-1" hidden>
+    <div class="panel filters-panel">
+      <fieldset id="filters"><legend class="muted">Meios de pagamento</legend></fieldset>
+    </div>
+    <section class="metrics" aria-label="Totais dos meios selecionados">
+      <div class="metric"><span>Vendas brutas</span><strong id="gross"></strong><small id="count"></small></div>
+      <div class="metric"><span>Taxas no CSV</span><strong id="fees"></strong><small id="fees-note"></small></div>
+      <div class="metric accent"><span>Líquido no CSV</span><strong id="net"></strong><small id="net-note"></small></div>
+      <div class="metric"><span>Líquido estimado</span><strong id="estimate"></strong><small id="estimate-note"></small></div>
+    </section>
+    <section class="chart-grid" aria-label="Gráficos do dashboard">
+      <div class="panel chart-panel">
+        <h2>Previsão por dia</h2>
+        <p class="muted subtitle" id="chart-basis">Líquido esperado nas datas de liberação do CSV.</p>
+        <div class="chart-plot" id="daily-chart" tabindex="0" role="region" aria-label="Gráfico de previsão por dia"></div>
+      </div>
+      <div class="panel chart-panel">
+        <h2>Vendas por meio de pagamento</h2>
+        <p class="muted subtitle">Valor bruto das vendas selecionadas.</p>
+        <div class="chart-plot plot-method" id="method-chart" tabindex="0" role="region" aria-label="Gráfico de vendas brutas por meio de pagamento"></div>
+      </div>
+    </section>
+    <section id="recebimentos" class="panel" aria-labelledby="schedule-title">
+      <div class="spread">
+        <div><h2 id="schedule-title">Recebimentos por dia</h2><p class="muted subtitle">Total líquido por data para os meios selecionados.</p></div>
+        <label class="source-control">Fonte da previsão <select id="source"><option value="report">Datas e valores do CSV</option><option value="rules">Taxas e prazos informados</option></select></label>
+      </div>
+      <div class="scroll" tabindex="0" role="region" aria-label="Tabela de recebimentos por dia">
+        <table><thead><tr><th scope="col">Data</th><th scope="col" class="num">Vendas previstas</th><th scope="col" class="num">Líquido previsto</th><th scope="col" class="num">Recebido informado</th><th scope="col" class="num">Diferença</th></tr></thead>
+          <tbody id="daily"></tbody></table>
+      </div>
+      <p id="schedule-note" class="muted explain" aria-live="polite" hidden></p>
+      <details>
+        <summary>Detalhar por meio e informar recebimentos</summary>
+        <p class="muted subtitle">Informe o valor que entrou em cada data e meio para estas vendas. Use 0 se conferiu e nada entrou. * indica que ainda faltam valores naquele dia.</p>
+        <div class="scroll" tabindex="0" role="region" aria-label="Recebimentos detalhados por data e meio">
+          <table><thead><tr><th scope="col">Data</th><th scope="col">Meio</th><th scope="col" class="num">Vendas previstas</th><th scope="col" class="num">Líquido previsto</th><th scope="col" class="num">Recebido (R$)</th></tr></thead>
+            <tbody id="schedule"></tbody></table>
+        </div>
+        <form id="extra-receipt" class="extra-receipt" novalidate>
+          <label>Data do depósito <input id="extra-date" type="date" required></label>
+          <label>Meio <select id="extra-method" required></select></label>
+          <label>Recebido (R$) <input id="extra-amount" type="text" inputmode="decimal" autocomplete="off" required></label>
+          <button type="submit">Registrar valor na data</button>
+        </form>
+        <p id="extra-note" class="muted subtitle" role="status" hidden></p>
+      </details>
+    </section>
+    <section id="conferencia" class="panel" aria-labelledby="totals-title">
+      <h2 id="totals-title">Conferência geral por meio</h2>
+      <p class="muted subtitle">Compare os totais do CSV com o total recebido em cada meio. Esta conferência tem campos próprios.</p>
+      <div class="scroll" tabindex="0" role="region" aria-label="Tabela de conferência geral">
+        <table>
+          <thead><tr><th scope="col">Meio</th><th scope="col" class="num">Vendas</th><th scope="col" class="num">Bruto</th><th scope="col" class="num">Taxa no CSV</th><th scope="col" class="num">Líquido no CSV</th><th scope="col" class="num">Líquido estimado</th><th scope="col" class="num">Recebido geral</th><th scope="col" class="num">Diferença</th></tr></thead>
+          <tbody id="totals"></tbody>
+        </table>
+      </div>
+      <p id="check-note" class="muted explain">* indica subtotal com dados parciais.</p>
+    </section>
+    <section id="regras" class="panel" aria-labelledby="rules-title">
+      <h2 id="rules-title">Taxas e prazos</h2>
+      <p class="muted subtitle">Informe a taxa em % e o prazo em dias corridos após a venda. Preencha com 0 quando não houver desconto ou espera.</p>
+      <div class="scroll" tabindex="0" role="region" aria-label="Tabela de regras por modalidade">
+        <table>
+          <thead><tr><th scope="col">Meio</th><th scope="col">Bandeira</th><th scope="col">Parcela</th><th scope="col" class="num">Taxa (%)</th><th scope="col" class="num">Tarifa fixa (R$)</th><th scope="col" class="num">Prazo (dias)</th></tr></thead>
+          <tbody id="rules"></tbody>
+        </table>
+      </div>
+      <p class="muted explain">A tarifa fixa é opcional e se aplica a cada linha de venda. A estimativa de parcelados usa uma única data para o total da linha.</p>
+    </section>
+  </div>
+  <footer class="sales-footer"><svg class="icon " aria-hidden="true"><use href="#i-lock"></use></svg> O relatório é processado neste navegador. Os dados são apagados ao recarregar a página.</footer>
+
+      </section>
+    </main>
+  </div>
+</body>
+</html>

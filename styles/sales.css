@@ -1,0 +1,77 @@
+.spread, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); }
+.spread { justify-content: space-between; }
+#notice { margin-top: var(--space-3); }
+.error, .difference { color: var(--danger); }
+.match { color: var(--success); }
+.sales-sections { margin-bottom: var(--space-4); }
+.segmented {
+  display: flex; flex-wrap: wrap; gap: var(--space-1); width: fit-content; max-width: 100%;
+  padding: var(--space-1); background: var(--navigation); border: 1px solid var(--border); border-radius: var(--radius-md);
+}
+.segmented a { padding: .55rem .8rem; border-radius: var(--radius-sm); white-space: nowrap; color: var(--muted); font-size: .875rem; font-weight: 650; }
+.segmented a:hover { background: var(--surface); color: var(--text); }
+.segmented a[aria-current] { background: var(--surface-raised); color: var(--text); }
+.empty-start { min-height: 19rem; display: grid; place-items: center; text-align: center; padding: var(--space-6) var(--space-4); }
+.empty-start p { max-width: 47ch; margin: var(--space-2) auto 0; }
+.empty-icon { width: 3.5rem; height: 3.5rem; margin: 0 auto var(--space-4); color: var(--accent); }
+.empty-icon .icon { width: 1.6rem; height: 1.6rem; }
+.empty-actions { justify-content: center; margin-top: var(--space-5); }
+.demo-flag { padding: .65rem .85rem; margin-bottom: var(--space-4); background: var(--demo-bg); color: var(--demo-ink); border-radius: var(--radius-sm); font-size: .875rem; }
+.dashboard { display: grid; gap: var(--space-4); }
+.dashboard:not([hidden]) { animation: appear var(--duration-enter) var(--ease-out) both; }
+.dashboard section[id] { scroll-margin-top: var(--space-5); }
+.filters-panel { padding-block: .8rem; }
+#filters { min-width: 0; border: 0; margin: 0; padding: 0; display: flex; gap: var(--space-2); flex-wrap: wrap; }
+#filters legend { padding: 0; margin-bottom: var(--space-2); font-weight: 650; }
+.chip { display: inline-flex; gap: .4rem; align-items: center; min-height: 2.2rem; padding: .3rem .65rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); font-size: .85rem; cursor: pointer; }
+.chip:has(:checked) { background: var(--nav-active); border-color: var(--chip-border); color: var(--nav-active-text); }
+input[type=checkbox] { accent-color: var(--accent); width: .95rem; height: .95rem; margin: 0; }
+.metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3); }
+.metric { min-width: 0; padding: clamp(.7rem, 1.5vw, 1rem); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.metric.accent { background: var(--metric-bg); border-color: var(--metric-border); }
+.metric strong { display: block; font-size: clamp(1.12rem, 2.5vw, 1.88rem); letter-spacing: -.04em; margin-top: .25rem; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.metric span, .metric small { color: var(--muted); }
+.metric span { font-size: .84rem; font-weight: 650; }
+.metric small { display: block; font-size: .75rem; margin-top: .25rem; }
+.chart-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: var(--space-4); }
+.chart-panel { min-height: 13rem; }
+.chart-plot { display: grid; gap: .65rem; max-height: 17rem; overflow: auto; margin-top: var(--space-4); padding-right: .35rem; font-size: .82rem; }
+.plot-row { display: grid; grid-template-columns: minmax(4.6rem, 5.5rem) minmax(1rem, 1fr) auto; gap: .5rem; align-items: center; min-height: 1.4rem; }
+.plot-method .plot-row { grid-template-columns: minmax(3.5rem, 7rem) minmax(1rem, 1fr) auto; }
+.plot-label { overflow-wrap: anywhere; }
+.plot-value { font-weight: 650; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.plot-track { position: relative; height: .6rem; border-radius: 99px; background: var(--surface-raised); }
+.plot-track::before { content: ""; position: absolute; inset: -2px auto -2px var(--zero); width: 1px; background: var(--muted); }
+.plot-fill { position: absolute; left: var(--left); width: var(--width); height: 100%; background: var(--chart-fill); border-radius: 99px; }
+.plot-method .plot-fill { background: var(--success); }
+.plot-fill.negative { background: var(--danger); }
+.scroll { overflow: auto; margin-top: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: .875rem; text-align: left; }
+th, td { padding: .65rem .75rem; border-bottom: 1px solid var(--border); }
+thead th { font-weight: 650; color: var(--muted); white-space: nowrap; background: var(--surface-raised); }
+tbody th { font-weight: 650; }
+tbody tr:last-child > * { border-bottom: 0; }
+td.num, th.num { text-align: right; white-space: nowrap; }
+input[type=text], input[type=date], select { min-height: 2.4rem; background: var(--canvas); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: .35rem .55rem; }
+input[type=text] { width: 100%; min-width: 6rem; }
+td:has(input[type=text]) { width: 7.5rem; }
+input.invalid { border-color: var(--danger); }
+.source-control { display: grid; gap: var(--space-1); font-size: .8rem; font-weight: 650; color: var(--muted); }
+.source-control select { color: var(--text); }
+.explain { margin-top: var(--space-3); }
+details { margin-top: var(--space-4); border-top: 1px solid var(--border); padding-top: var(--space-3); }
+summary { cursor: pointer; font-weight: 650; width: fit-content; }
+.extra-receipt { display: flex; gap: var(--space-2); align-items: end; flex-wrap: wrap; margin-top: var(--space-3); }
+.extra-receipt label { display: grid; gap: var(--space-1); font-size: .8rem; color: var(--muted); }
+.extra-receipt input[type=text] { width: 7rem; }
+.extra-receipt button { min-height: 2.4rem; }
+.empty { padding: var(--space-4) .4rem; text-align: center; color: var(--muted); }
+.sales-footer { display: flex; align-items: center; justify-content: center; gap: var(--space-2); color: var(--muted); font-size: .8rem; text-align: center; margin-top: var(--space-5); }
+
+@media (max-width: 1050px) {
+  .chart-grid { grid-template-columns: 1fr; }
+  .chart-panel { min-height: 0; }
+}
+@media (max-width: 760px) {
+  .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
