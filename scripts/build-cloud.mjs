@@ -1,13 +1,16 @@
-import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 
 const root = new URL("../", import.meta.url);
 const dist = new URL("dist/", root);
+await rm(dist, { recursive: true, force: true });
 await mkdir(dist, { recursive: true });
 
 const assets = [
   "login.html",
-  "src/theme.js", "src/shell.js", "src/sales.js", "src/summary.js", "src/login.js", "src/account.js",
-  "styles/system.css", "styles/fonts.css", "styles/sales.css", "styles/login.css",
+  "src/theme.js", "src/shell.js", "src/sales.js", "src/login.js", "src/account.js",
+  "src/csv.mjs", "src/imports.mjs", "src/bi-store.mjs", "src/metrics.mjs", "src/bi-ui.mjs",
+  "src/data-view.mjs", "src/goals-view.mjs", "src/diagnosis-contract.mjs", "src/diagnosis-view.mjs", "src/dashboard.mjs",
+  "styles/bi.css", "styles/system.css", "styles/fonts.css", "styles/sales.css", "styles/login.css",
   "assets/fonts/inter-latin.woff2", "assets/fonts/inter-tight-latin.woff2",
   "assets/fonts/inter-OFL.txt", "assets/fonts/inter-tight-OFL.txt"
 ];

@@ -11,8 +11,9 @@
   <link rel="stylesheet" href="styles/system.css">
   <link rel="stylesheet" href="styles/sales.css">
   <script src="src/shell.js" defer></script>
-  <script src="src/sales.js" defer></script>
-  <script src="src/summary.js" defer></script>
+  <script type="module" src="src/sales.js"></script>
+  <script type="module" src="src/dashboard.mjs"></script>
+  <link rel="stylesheet" href="styles/bi.css">
   <script src="src/account.js" defer></script>
 </head>
 <body>
@@ -23,7 +24,11 @@
 <symbol id="i-box" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m3 7 9-4 9 4v10l-9 4-9-4V7Zm0 0 9 4 9-4m-9 4v10M7.5 5l9 4"/></symbol>
 <symbol id="i-calendar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4m8-4v4m-8 7h2m4 0h2m-8 3h2"/></symbol>
 <symbol id="i-document" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6"/></symbol>
-<symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v2"/></symbol></svg>
+<symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v2"/></symbol>
+<symbol id="i-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16m-4-9h2m-2 3h2"/></symbol>
+<symbol id="i-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16M8 5v4m8 1v4m-5 1v4"/></symbol>
+<symbol id="i-announce" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10v4h5l10 4V6L8 10H3Zm5 4 1 5m12-8v2"/></symbol>
+</svg>
   <a class="skip-link" href="#conteudo">Ir para o conteúdo</a>
   <div class="app-shell">
     <aside class="sidebar">
@@ -31,67 +36,152 @@
         <span class="brand-mark" aria-hidden="true">S</span>
         <span>Loja Silvia<small>Plataforma de gestão</small></span>
       </a>
-      <nav class="primary-nav" aria-label="Módulos">
-        <a class="nav-link" href="#inicio" data-route="inicio" aria-current="page"><svg class="icon " aria-hidden="true"><use href="#i-home"></use></svg> <span>Visão geral</span></a>
-        <a class="nav-link" href="#vendas" data-route="vendas"><svg class="icon " aria-hidden="true"><use href="#i-sales"></use></svg> <span>Controle de Vendas</span></a>
+      <button type="button" id="nav-toggle" aria-expanded="true" aria-controls="primary-nav" aria-label="Recolher menu" title="Menu">
+        <svg class="icon" aria-hidden="true"><use href="#i-menu"></use></svg><span>Menu</span>
+      </button>
+      <nav class="primary-nav" id="primary-nav" aria-label="Módulos">
+      <div class="nav-group"><p>Principal</p>
+      <a class="nav-link" href="#inicio" data-route="inicio" title="Visão geral" aria-label="Visão geral"><svg class="icon" aria-hidden="true"><use href="#i-home"></use></svg><span>Visão geral</span></a>
+      <a class="nav-link" href="#inteligencia" data-route="inteligencia" title="Inteligência comercial" aria-label="Inteligência comercial"><svg class="icon" aria-hidden="true"><use href="#i-sales"></use></svg><span>Inteligência comercial</span></a>
+      </div>
+      <div class="nav-group"><p>Comercial</p>
+      <a class="nav-link" href="#vendas" data-route="vendas" title="Vendas" aria-label="Vendas"><svg class="icon" aria-hidden="true"><use href="#i-sales"></use></svg><span>Vendas</span></a>
+      <a class="nav-link" href="#produtos" data-route="produtos" title="Produtos" aria-label="Produtos"><svg class="icon" aria-hidden="true"><use href="#i-box"></use></svg><span>Produtos</span></a>
+      <a class="nav-link" href="#estoque" data-route="estoque" title="Estoque" aria-label="Estoque"><svg class="icon" aria-hidden="true"><use href="#i-box"></use></svg><span>Estoque</span></a>
+      <a class="nav-link" href="#compras" data-route="compras" title="Compras e fornecedores" aria-label="Compras e fornecedores"><svg class="icon" aria-hidden="true"><use href="#i-document"></use></svg><span>Compras e fornecedores</span></a>
+      </div>
+      <div class="nav-group"><p>Financeiro</p>
+      <a class="nav-link" href="#financeiro-recebimentos" data-route="financeiro-recebimentos" title="Recebimentos" aria-label="Recebimentos"><svg class="icon" aria-hidden="true"><use href="#i-calendar"></use></svg><span>Recebimentos</span></a>
+      <a class="nav-link" href="#fluxo" data-route="fluxo" title="Fluxo de caixa" aria-label="Fluxo de caixa"><svg class="icon" aria-hidden="true"><use href="#i-sales"></use></svg><span>Fluxo de caixa</span></a>
+      <a class="nav-link" href="#custos" data-route="custos" title="Custos e preços" aria-label="Custos e preços"><svg class="icon" aria-hidden="true"><use href="#i-document"></use></svg><span>Custos e preços</span></a>
+      <a class="nav-link" href="#resultados" data-route="resultados" title="Resultados" aria-label="Resultados"><svg class="icon" aria-hidden="true"><use href="#i-sales"></use></svg><span>Resultados</span></a>
+      </div>
+      <div class="nav-group"><p>Estratégia</p>
+      <a class="nav-link" href="#marketing" data-route="marketing" title="Marketing" aria-label="Marketing"><svg class="icon" aria-hidden="true"><use href="#i-announce"></use></svg><span>Marketing</span></a>
+      <a class="nav-link" href="#planejamento" data-route="planejamento" title="Planejamento" aria-label="Planejamento"><svg class="icon" aria-hidden="true"><use href="#i-calendar"></use></svg><span>Planejamento</span></a>
+      </div>
+      <div class="nav-group"><p>Sistema</p>
+      <a class="nav-link" href="#dados" data-route="dados" title="Central de dados" aria-label="Central de dados"><svg class="icon" aria-hidden="true"><use href="#i-upload"></use></svg><span>Central de dados</span></a>
+      <a class="nav-link" href="#configuracoes" data-route="configuracoes" title="Configurações" aria-label="Configurações"><svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg><span>Configurações</span></a>
+      </div>
       </nav>
       <button type="button" class="theme-toggle" id="theme-toggle" aria-pressed="false">
         <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"/></svg>
         <span>Modo claro</span>
       </button>
-      <div class="sidebar-foot"><svg class="icon " aria-hidden="true"><use href="#i-lock"></use></svg> Processamento local</div>
+      <div class="account-tools">
+        <button class="button" type="button" id="account-signout" hidden>Sair</button>
+        <p class="muted" id="account-status" role="status"></p>
+      </div>
     </aside>
     <main id="conteudo" class="main-area" tabindex="-1">
-      <section class="view" id="overview-view" aria-labelledby="overview-title">
-        <header class="page-heading account-heading">
-          <div>
-            <h1 id="overview-title" tabindex="-1">Visão geral</h1>
-            <p class="subtitle muted">Acompanhe a operação da Loja Silvia.</p>
+      <section class="view bi-view" id="overview-view" aria-labelledby="overview-title">
+        <header class="page-heading spread bi-heading">
+          <div><h1 id="overview-title" tabindex="-1">Visão geral</h1>
+            <p class="subtitle muted">Vendas, recebimentos e metas da Loja Silvia.</p>
+            <p id="bi-update" class="muted" role="status"></p>
           </div>
-          <button class="button" type="button" id="account-signout" hidden>Sair</button>
-          <p class="muted" id="account-status" role="status"></p>
-        </header>
-        <article class="feature">
-          <div class="feature-copy">
-            <span class="tile-icon"><svg class="icon " aria-hidden="true"><use href="#i-sales"></use></svg></span>
-            <h2>Controle de Vendas</h2>
-            <p>Importe o relatório da operadora e confira quanto a loja vendeu, quando deve receber e o que já entrou.</p>
-            <a class="button primary" href="#vendas">Abrir Controle de Vendas <svg class="icon " aria-hidden="true"><use href="#i-arrow"></use></svg></a>
-          </div>
-          <div class="feature-art" aria-hidden="true">
-            <div class="art-grid"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
-          </div>
-        </article>
-        <section class="panel gemini-summary" aria-labelledby="gemini-title">
-          <div class="gemini-summary-heading">
-            <div>
-              <h2 id="gemini-title">Diagnóstico de vendas com Gemini</h2>
-              <p class="muted">Análise dos indicadores, pontos de atenção e sugestões de melhoria. O Gemini recebe apenas os totais do relatório aberto.</p>
-            </div>
+          <div class="actions">
             <button class="button" id="gemini-generate" type="button" disabled>Gerar diagnóstico</button>
+            <a class="button primary" href="#dados"><svg class="icon" aria-hidden="true"><use href="#i-upload"></use></svg> Importar dados</a>
           </div>
-          <p class="muted" id="gemini-status" role="status">Importe um relatório ou abra o exemplo para gerar o resumo.</p>
-          <p id="gemini-result" hidden></p>
-        </section>
+        </header>
+        <div class="panel bi-filters" aria-label="Filtros globais">
+          <label>Período<select id="bi-period">
+            <option value="today">Hoje</option><option value="yesterday">Ontem</option><option value="7">Últimos 7 dias</option>
+            <option value="30" selected>Últimos 30 dias</option><option value="week">Semana atual</option>
+            <option value="month">Mês atual</option><option value="year">Ano atual</option><option value="custom">Período personalizado</option>
+          </select></label>
+          <label>Comparação<select id="bi-comparison"><option value="previous">Período anterior equivalente</option><option value="year">Mesmo período do ano anterior</option><option value="off">Sem comparação</option></select></label>
+          <label data-custom hidden>De<input id="bi-from" type="date"></label>
+          <label data-custom hidden>Até<input id="bi-to" type="date"></label>
+          <p id="bi-range" class="muted" aria-live="polite"></p>
+        </div>
+        <div id="bi-empty" class="panel empty-start" hidden><div>
+          <span class="tile-icon empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-document"></use></svg></span>
+          <h2>Comece com os relatórios da loja</h2>
+          <p class="muted subtitle">Importe itens por cupom para medir o desempenho comercial e relatórios da operadora para acompanhar os pagamentos.</p>
+          <a href="#dados" class="button primary">Abrir Central de dados</a>
+        </div></div>
+        <div id="bi-report" class="bi-stack">
+          <section aria-labelledby="bi-main-title"><h2 id="bi-main-title">Indicadores principais</h2><div id="bi-kpis" class="bi-kpis"></div></section>
+          <section class="panel bi-chart" aria-labelledby="trend-title">
+            <div class="spread"><div><h2 id="trend-title">Evolução das vendas</h2><p class="muted subtitle" id="bi-trend-caption"></p></div>
+            <div class="bi-filters compact"><label>Indicador<select id="bi-trend-metric">
+              <option value="gross">Faturamento bruto</option><option value="revenue">Faturamento líquido</option>
+              <option value="ticket">Ticket médio</option><option value="ipc">Itens por cupom</option>
+              <option value="coupons">Cupons</option><option value="paymentGross">Bruto financeiro</option><option value="profit">Lucro bruto</option>
+            </select></label><label>Agrupar por<select id="bi-granularity"><option value="auto">Automático</option><option value="day">Dia</option><option value="week">Semana</option><option value="month">Mês</option></select></label></div></div>
+            <div id="bi-trend"></div>
+          </section>
+          <section class="panel bi-diagnostic" id="diagnostic" aria-labelledby="gemini-title">
+            <div class="spread"><div><h2 id="gemini-title">Diagnóstico inteligente</h2><p class="muted subtitle">Análise do período com o Gemini, usando indicadores agregados.</p></div></div>
+            <p class="muted subtitle" id="gemini-status" role="status">Importe dados válidos no período para gerar o diagnóstico.</p>
+            <div id="gemini-result" hidden></div>
+          </section>
+          <section aria-labelledby="bi-commercial-title"><h2 id="bi-commercial-title">Desempenho comercial</h2>
+            <div id="bi-commercial" class="bi-grid"></div>
+          </section>
+          <section aria-labelledby="bi-financial-title"><h2 id="bi-financial-title">Desempenho financeiro</h2>
+            <div id="bi-financial" class="bi-grid"></div>
+          </section>
+          <details class="panel bi-fold"><summary>Rentabilidade e produtividade</summary><div id="bi-profit" class="bi-grid"></div></details>
+          <section class="panel" aria-labelledby="bi-goals-title">
+            <div class="spread"><div><h2 id="bi-goals-title">Metas comerciais</h2><p class="muted subtitle" id="bi-goals-period"></p></div><a class="button" href="#planejamento">Editar metas</a></div>
+            <div id="bi-goals"></div>
+          </section>
+          <section class="panel" aria-labelledby="bi-alert-title"><h2 id="bi-alert-title">Alertas e oportunidades</h2><div id="bi-alerts"></div></section>
+        </div>
         <section class="section-block" aria-labelledby="tasks-title">
-          <h2 id="tasks-title">Rotinas de vendas</h2>
+          <h2 id="tasks-title">Atalhos operacionais</h2>
           <div class="shortcut-grid">
-            <a class="panel shortcut" href="#vendas" data-sales-action="import">
-              <span class="tile-icon blue"><svg class="icon " aria-hidden="true"><use href="#i-upload"></use></svg></span><span><strong>Importar relatório</strong><small>Selecione o CSV da operadora.</small></span><svg class="icon chevron" aria-hidden="true"><use href="#i-arrow"></use></svg>
-            </a>
-            <a class="panel shortcut" href="#vendas" data-sales-action="demo">
-              <span class="tile-icon violet"><svg class="icon " aria-hidden="true"><use href="#i-calendar"></use></svg></span><span><strong>Explorar um exemplo</strong><small>Veja o painel com dados fictícios.</small></span><svg class="icon chevron" aria-hidden="true"><use href="#i-arrow"></use></svg>
-            </a>
+            <a class="panel shortcut" href="#vendas"><span class="tile-icon blue"><svg class="icon" aria-hidden="true"><use href="#i-sales"></use></svg></span><span><strong>Controle de Vendas</strong><small>Consulte relatórios e confira taxas.</small></span><svg class="icon chevron" aria-hidden="true"><use href="#i-arrow"></use></svg></a>
+            <a class="panel shortcut" href="#financeiro-recebimentos"><span class="tile-icon green"><svg class="icon" aria-hidden="true"><use href="#i-calendar"></use></svg></span><span><strong>Recebimentos</strong><small>Confira as previsões e confirmações.</small></span><svg class="icon chevron" aria-hidden="true"><use href="#i-arrow"></use></svg></a>
           </div>
         </section>
-        <section class="section-block" aria-labelledby="roadmap-title">
-          <h2 id="roadmap-title">Módulos planejados</h2>
-          <ul class="panel grouped">
-            <li><span class="tile-icon amber"><svg class="icon " aria-hidden="true"><use href="#i-box"></use></svg></span><span><strong>Produtos e estoque</strong><small>Catálogo, entradas, saídas e reposição.</small></span></li>
-            <li><span class="tile-icon green"><svg class="icon " aria-hidden="true"><use href="#i-document"></use></svg></span><span><strong>Compras e fornecedores</strong><small>Notas de entrada e histórico de compras.</small></span></li>
-            <li><span class="tile-icon violet"><svg class="icon " aria-hidden="true"><use href="#i-sales"></use></svg></span><span><strong>Financeiro</strong><small>Fluxo de caixa e fechamento por período.</small></span></li>
-          </ul>
+      </section>
+      <section class="view bi-view" id="data-view" hidden aria-labelledby="data-title">
+        <header class="page-heading"><h1 id="data-title" tabindex="-1">Central de dados</h1><p class="muted subtitle">Revise os relatórios da loja antes de incluí-los nos indicadores.</p></header>
+        <section class="panel bi-stack">
+          <div class="spread"><h2>Importar arquivo</h2><label class="file-button button primary">Selecionar CSV ou XML<input type="file" id="bi-file" accept=".csv,.tsv,.txt,.xml,text/csv,application/xml"></label></div>
+          <p class="muted" id="import-status" role="status">Selecione um CSV ou o XML processado de uma NF-e e confira a prévia.</p>
+          <div id="import-preview" class="bi-stack" hidden>
+            <label>Tipo de relatório<select id="import-kind"></select></label>
+            <details id="mapping-details"><summary>Mapeamento de colunas</summary><div id="import-mapping" class="bi-form-grid"></div></details>
+            <p id="import-info" class="muted" role="status"></p>
+            <div id="import-sample"></div><div id="import-errors"></div>
+            <div class="actions"><button id="import-confirm" class="primary" type="button" disabled>Confirmar importação</button><button id="import-cancel" type="button">Cancelar</button></div>
+          </div>
         </section>
+        <section class="panel section-block"><h2>Histórico de importações</h2><div id="import-history"></div></section>
+      </section>
+      <section class="view bi-view" id="intelligence-view" hidden aria-labelledby="intelligence-title">
+        <header class="page-heading"><h1 id="intelligence-title" tabindex="-1">Inteligência comercial</h1><p class="muted subtitle">Revise as recomendações e acompanhe as ações da loja.</p></header>
+        <div id="intelligence-content" class="bi-stack"></div>
+        <section class="panel section-block"><h2>Plano de ação</h2><div id="bi-actions"></div></section>
+      </section>
+      <section class="view bi-view" id="finance-view" hidden aria-labelledby="finance-title">
+        <header class="page-heading"><h1 id="finance-title" tabindex="-1">Recebimentos</h1><p class="muted subtitle">Compare datas previstas de liberação com os valores registrados no extrato.</p></header>
+        <div class="panel"><div class="spread"><p id="finance-period" class="muted"></p><div class="actions"><a class="button" href="#inicio">Alterar período</a><a class="button" href="#recebimentos">Conferência de vendas</a></div></div><div id="finance-detail"></div></div>
+      </section>
+      <section class="view bi-view" id="planning-view" hidden aria-labelledby="planning-title">
+        <header class="page-heading"><h1 id="planning-title" tabindex="-1">Planejamento</h1><p class="muted subtitle">Defina metas mensais e os dias habituais de operação.</p></header>
+        <form class="panel bi-stack" id="goal-form">
+          <label>Mês de referência<input type="month" id="goal-month" required></label>
+          <div id="goal-fields" class="bi-form-grid"></div>
+          <fieldset id="goal-weekdays"><legend>Dias de operação previstos</legend></fieldset>
+          <p class="muted">Os dias selecionados valem para as projeções e para a venda média diária. Deixe em branco se ainda não houver um calendário definido.</p>
+          <button class="primary" type="submit">Salvar metas e calendário</button><p class="muted" id="goal-status" role="status"></p>
+        </form>
+        <section class="panel section-block"><h2>Histórico de metas</h2><div id="goal-history"></div></section>
+      </section>
+      <section class="view bi-view" id="settings-view" hidden aria-labelledby="settings-title">
+        <header class="page-heading"><h1 id="settings-title" tabindex="-1">Configurações</h1></header>
+        <section class="panel bi-stack"><h2>Dados neste navegador</h2><p class="muted" id="storage-mode"></p><button class="button" id="storage-toggle" type="button" hidden></button><p class="muted" id="storage-status" role="status"></p></section>
+      </section>
+      <section class="view bi-view" id="future-view" hidden aria-labelledby="future-title">
+        <header class="page-heading"><h1 id="future-title" tabindex="-1"></h1></header>
+        <div class="panel empty-start"><div><h2>Em desenvolvimento</h2><p class="muted subtitle" id="future-description"></p></div></div>
       </section>
       <section class="view" id="sales-view" aria-labelledby="page-title" hidden>
   <section class="toolbar page-heading" id="visao" aria-labelledby="page-title">
@@ -100,7 +190,6 @@
       <div class="actions">
         <button id="clear" type="button" hidden>Limpar relatório</button>
         <button class="primary" id="browse" type="button"><svg class="icon " aria-hidden="true"><use href="#i-upload"></use></svg> Importar CSV</button>
-        <input id="file" type="file" accept=".csv,text/csv" hidden>
       </div>
     </div>
     <p id="notice" class="muted" role="status" aria-live="polite" hidden></p>
@@ -190,7 +279,7 @@
       <p class="muted explain">A tarifa fixa é opcional e se aplica a cada linha de venda. A estimativa de parcelados usa uma única data para o total da linha.</p>
     </section>
   </div>
-  <footer class="sales-footer"><svg class="icon " aria-hidden="true"><use href="#i-lock"></use></svg> O relatório é processado neste navegador. Os dados são apagados ao recarregar a página.</footer>
+  <footer class="sales-footer"><svg class="icon " aria-hidden="true"><use href="#i-lock"></use></svg> O relatório é processado neste navegador. As regras e a conferência manual do relatório ficam na aba atual.</footer>
 
       </section>
     </main>

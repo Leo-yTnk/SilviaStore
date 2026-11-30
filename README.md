@@ -1,23 +1,64 @@
-# Loja Silvia
+# SilviaStore 2.0
 
-Plataforma de gestão da loja. A primeira versão entrega uma visão geral e o módulo **Controle de Vendas**.
+A SilviaStore complementa o Gestão Mobility com análise comercial, importação de relatórios e conferência de recebimentos. A operação de caixa continua no sistema de origem.
 
 ## Executar
 
-Sirva o diretório por HTTP com o servidor estático da sua preferência, como o Live Server do VS Code, e abra `index.html`. A aplicação não exige instalação de dependências nem etapa de build. Os caminhos relativos permitem usar a mesma estrutura em um domínio ou subdiretório.
+Na raiz do projeto, execute:
 
-No Controle de Vendas, use **Ver exemplo** para explorar o painel sem um CSV real. Para a conferência, importe o CSV da operadora. O módulo reconhece **Forma de Pagamento** e **Valor Bruto** como colunas obrigatórias. O restante depende das colunas disponíveis e das regras preenchidas. A previsão usa datas e valores do CSV ou taxas e prazos em dias corridos definidos na interface. O painel distingue previsões de valores recebidos informados.
+```sh
+node server.mjs
+```
 
-Os dados ficam na memória da página e se encerram ao recarregar. Os campos de conferência por dia e por meio são independentes. Arquivos da operação e dados pessoais devem ficar fora do repositório.
+Abra [SilviaStore](http://127.0.0.1:4173/). Use Node.js 22 ou superior. O frontend é HTML, CSS e módulos JavaScript, sem dependências de runtime de terceiros. A importação precisa de HTTPS ou localhost para calcular hashes dos arquivos. Um servidor estático serve a interface em desenvolvimento, com o diagnóstico indisponível sem seu endpoint.
 
-## Resumo de vendas com Gemini
+### Primeiros passos
 
-1. Crie uma chave na área de [chaves do Google AI Studio](https://aistudio.google.com/apikey).
-2. Na raiz do projeto, crie um arquivo local chamado `.env` e adicione `GEMINI_API_KEY=sua_chave`. O arquivo é ignorado pelo Git. Guarde a chave no computador que executa o servidor.
-3. Com Node.js 22 ou superior, execute `node server.mjs` na raiz e abra [Loja Silvia no servidor local](http://127.0.0.1:4173/).
-4. Importe um CSV ou abra o exemplo. Volte à Visão geral e clique em **Gerar resumo**.
+1. Abra **Central de dados** e selecione um CSV ou o XML processado de uma NF-e.
+2. Confira o perfil detectado e o mapeamento. Revise a prévia, os registros repetidos e o relatório de erros.
+3. Confirme para incluir as linhas novas e válidas na Visão geral. A importação financeira de pagamentos também abre **Vendas** para conferência.
+4. Use **Visão geral** para filtrar por data e comparar o período. Configure metas mensais e dias habituais de operação em **Planejamento**.
 
-O botão envia ao Gemini a contagem de vendas e os totais de valor bruto, líquido e taxas, com a cobertura desses campos. O CSV e os registros individuais ficam no navegador. O servidor atende apenas no próprio computador. Para uso em equipe, o Gemini precisa de um servidor autenticado com a chave configurada no ambiente.
+## Contratos de importação
+
+Os campos abaixo representam conceitos e podem ser mapeados para cabeçalhos diferentes. Exporte valores monetários em reais, quantidades com até quatro casas decimais e datas `DD/MM/AAAA` ou ISO. Datas com fuso explícito são convertidas para São Paulo. É possível importar CSV UTF-8, Windows-1252 ou UTF-16 com BOM, delimitado por ponto e vírgula, vírgula ou tabulação. Limite de 5 MB por arquivo.
+
+| Perfil | Campos obrigatórios | Dados opcionais e uso |
+| --- | --- | --- |
+| Itens por cupom | Data, identificador do cupom, identificador da linha, quantidade, bruto da linha | PDV, hora, SKU, nome, categoria, status, operação, desconto ou líquido comercial, custo histórico total, despesas variáveis totais |
+| Relatório da operadora | Meio de pagamento, bruto | Data da venda, código da transação, split, cupom, operadora, bandeira, parcela, taxa em reais, base sujeita a taxas, líquido e liberação |
+| Recebimentos confirmados | Data do depósito, meio, identificador do recebimento, valor | Operadora, para comparar previsões e depósitos do mesmo grupo |
+| Produtos | SKU, nome | Categoria |
+| Estoque | Data da posição, SKU, saldo | Estoque mínimo |
+| Lançamentos financeiros | Data, identificador, valor | Guarda o registro local para uso futuro no fluxo de caixa |
+| NF-e | XML processado de produção, modelo 55, protocolo compatível e itens | Guarda a prévia dos itens e um hash da chave para deduplicação. Ainda não concilia XML fiscal, fornecedor, estoque ou custo. |
+
+O CSV de operadora com **Forma de Pagamento** e **Valor Bruto** continua compatível. A identificação de transações usa operadora, código original e split. No comercial, cada cupom é identificado pela data, pelo PDV quando mapeado e pelo código do cupom. A linha usa o identificador de origem dentro desse cupom. Mantenha o mesmo mapeamento de identidade ao reimportar arquivos. Para lotes de pagamento sem identificador, use relatórios de datas não sobrepostas. Um arquivo sem datas ou com sobreposição exige identificadores para impedir dupla contagem entre arquivos.
+
+Arquivos são identificados por SHA-256. Registros idênticos com identificador estável são ignorados. Divergências no mesmo identificador aparecem como erro e mantêm o registro previamente confirmado. A reversão retira apenas as linhas gravadas pelo lote. Linhas que outro lote ignorou como duplicadas não são recriadas automaticamente. Para recuperar essas linhas, reverta e reimporte o lote correspondente. Relatórios sem status devem conter apenas registros finalizados. Registre devoluções de mercadorias em linhas próprias, com a operação **Devolução**, em vez de tratar cancelamentos como devoluções.
+
+A importação mantém somente os campos operacionais mapeados. Nomes de clientes, documentos, endereços, e-mails, números de cartão e o arquivo original ficam fora da base normalizada. Não mapeie identificadores pessoais como chaves operacionais. Mantenha arquivos da loja fora do Git.
+
+## Dashboard e critérios
+
+- O painel separa faturamento bruto e líquido comercial de valores da operadora. O líquido comercial desconta devoluções quando registradas. O ticket médio usa as vendas após descontos e cupons distintos. O IPC soma unidades de venda.
+- As taxas médias precisam da base sujeita a taxas. Previsão e confirmação são analisadas pelas datas de liberação e depósito, respectivamente. Diferenças só são mostradas quando os grupos por operadora ou meio coincidem. As anotações manuais em **Vendas**, os filtros por meio e as regras de taxa e prazo desse módulo continuam independentes e ficam na aba atual. O painel consolidado usa os CSVs confirmados.
+- O CMV usa o custo histórico total informado na linha. As devoluções revertem a receita e o custo histórico quando disponíveis. Para contribuição, informe todas as despesas variáveis atribuíveis, inclusive taxas se forem contabilizadas na margem. Custos ausentes continuam indisponíveis.
+- A comparação usa os registros importados de cada período, com diferenças absoluta e percentual. Dias sem registros ficam como lacunas na série. Os alertas aplicam limiares como queda de 10% na receita, queda de 5% no ticket ou IPC, aumento de 10% na taxa efetiva e participação de 35% de um produto.
+- As metas pertencem a um mês. O realizado no dashboard usa a interseção entre o filtro e o mês do último dia selecionado. O histórico usa o mês correspondente. A estimativa de fechamento usa os dias habituais informados no calendário e os dados desde o início do mês. Feriados e exceções de abertura não são calculados automaticamente.
+- A posição de estoque mostra a última informação importada até o fim do período. Para custo médio móvel futuro, cada entrada deverá vincular compra e movimentação. Calcule `(valor anterior + custo da entrada) / (quantidade anterior + quantidade da entrada)` com a entrada rastreada. Novos custos não devem reescrever o custo histórico das vendas.
+
+## Persistência e privacidade
+
+Na publicação privada, os dados de operação ficam em memória na aba. No servidor local em `127.0.0.1:4173`, **Configurações** permite optar por guardar os dados normalizados, metas e ações no perfil do navegador. Use essa opção em perfil de uso exclusivo da loja. A confirmação e reversão de lotes atualizam o painel. A sincronização entre usuários ainda não está habilitada.
+
+## Diagnóstico com Gemini
+
+1. Crie uma chave no [Google AI Studio](https://aistudio.google.com/apikey).
+2. No servidor local, defina `GEMINI_API_KEY` no arquivo `.env` ignorado pelo Git. Na publicação, use um secret do Worker.
+3. Importe dados e use **Gerar diagnóstico** na Visão geral. Abra **Inteligência comercial** para revisar as evidências e adicionar recomendações ao plano.
+
+A API recebe somente números agregados e chaves de indicadores. O servidor valida a entrada, pede uma resposta em JSON e confirma se cada recomendação aponta para um valor disponível, um comparativo ou uma lacuna. A interface mostra a evidência numérica calculada localmente. As possíveis causas e o impacto esperado são apresentados como hipóteses e expectativas.
 
 ## Publicação privada
 
@@ -34,53 +75,29 @@ insert into silvia_private.members (slot, user_id)
 values (1, 'UUID_DA_PRIMEIRA_CONTA'::uuid), (2, 'UUID_DA_SEGUNDA_CONTA'::uuid);
 ```
 
-A Data API do Supabase precisa expor o esquema `public` para chamar a função de autorização. A tabela de membros fica no esquema privado com RLS e sem acesso direto pelos papéis da aplicação. Para revogar um acesso, remova o membro no SQL Editor. Os CSVs e registros individuais de vendas continuam no navegador.
+A Data API do Supabase precisa expor o esquema `public` para chamar a função de autorização. A tabela de membros fica no esquema privado com RLS e sem acesso direto pelos papéis da aplicação. Para revogar um acesso, remova o membro no SQL Editor. Os relatórios e registros individuais continuam no navegador.
+
+A migração opcional `supabase/migrations/20261130220000_silvia_store_bi.sql` prepara o esquema privado `silvia_bi`. Aplique depois da migração de acesso, primeiro em homologação. Ela cria as tabelas com relacionamentos por loja, índices, RLS, unicidade e auditoria sem alterar tabelas operacionais existentes. A aplicação atual funciona sem essa migração. Mantenha `silvia_bi` fora dos esquemas expostos no PostgREST. Para a futura sincronização, ainda são necessários cadastro de lojas e membros, operações transacionais no servidor, testes com as permissões de cada papel e autorização para habilitar o armazenamento compartilhado.
 
 ### GitHub Actions e Cloudflare
 
 1. No Cloudflare, ative o subdomínio `workers.dev` em **Workers & Pages** e gere um token com edição de Workers restrito à conta da loja.
 2. No GitHub, em **Settings → Secrets and variables → Actions**, crie o secret `CLOUDFLARE_API_TOKEN` e a variável `CLOUDFLARE_ACCOUNT_ID`. O workflow **Loja Silvia · Cloudflare** executa os testes e publica a cada envio à `main`. Para o primeiro deploy, use **Run workflow** depois de configurar os valores.
-3. No Worker `silvia-store`, em **Settings → Variables and Secrets**, adicione `SUPABASE_URL` (URL do projeto), `SUPABASE_PUBLISHABLE_KEY` (chave publicável, sem privilégios administrativos) e, para o resumo, `GEMINI_API_KEY` como secret. Use a URL HTTPS publicada pelo Worker. Enquanto o Supabase não estiver configurado, a home fica bloqueada.
+3. No Worker `silvia-store`, em **Settings → Variables and Secrets**, adicione `SUPABASE_URL` (URL do projeto), `SUPABASE_PUBLISHABLE_KEY` (chave publicável, sem privilégios administrativos) e, para o diagnóstico, `GEMINI_API_KEY` como secret. Use a URL HTTPS publicada pelo Worker. Enquanto o Supabase não estiver configurado, a home fica bloqueada.
 4. Entre com cada conta e confirme o código do autenticador. Em uma janela anônima, verifique que a home redireciona para o login e que uma conta fora da lista também fica bloqueada.
 
 O servidor local em Node é uma opção para desenvolvimento no próprio computador e roda fora do fluxo de autenticação da nuvem. Mantenha o Worker como endereço da versão compartilhada.
 
-## Sistema visual
+## Arquitetura e validação
 
-Inter é usada no corpo e nos controles. Inter Tight é usada nos títulos. As fontes variáveis são importadas por `styles/fonts.css`, com arquivos locais e licenças SIL Open Font License em `assets/fonts/`.
-
-As referências do iPhone orientaram a hierarquia de títulos, os grupos com divisores internos, os ícones sobre fundos coloridos e a navegação compacta. A composição, a paleta índigo e a navegação lateral são próprias da Loja Silvia. Os modos claro e escuro compartilham os mesmos componentes, com cores semânticas próprias. A escolha de tema é a única preferência salva neste navegador. No celular, o menu fica na parte inferior e as tabelas mantêm rolagem horizontal.
-
-| Elemento | Implementação |
+| Área | Arquivos |
 | --- | --- |
-| Fundamentos | Tokens de cor semântica, espaçamento, raio, tipografia e movimento em `styles/system.css` |
-| Navegação | Barra lateral ou inferior, indicação da página ativa, links por hash e navegação interna em segmentos |
-| Superfícies | Painel, lista agrupada, atalho e ícone de categoria reutilizáveis |
-| Ações | Botões de ação principal e secundária, foco visível e suporte a teclado |
-| Dados | Indicadores, filtros, gráficos rotulados e tabelas com cabeçalhos semânticos |
-| Estados | Painel vazio, exemplo fictício, mensagens de importação e erros |
+| Navegação e telas | `index.html`, `src/shell.js`, `styles/bi.css` |
+| Importação | `src/csv.mjs`, `src/imports.mjs`, `src/data-view.mjs` |
+| Repositório local | `src/bi-store.mjs` |
+| Indicadores e relatórios | `src/metrics.mjs`, `src/dashboard.mjs`, `src/bi-ui.mjs` |
+| Metas e diagnóstico | `src/goals-view.mjs`, `src/diagnosis-view.mjs`, `src/diagnosis-contract.mjs`, `api/gemini.mjs` |
+| Controle de Vendas | `src/sales.js` |
+| Servidor e autenticação | `server.mjs`, `worker/index.mjs`, `supabase/migrations/` |
 
-## Sistema de movimento
-
-| Uso | Duração | Propriedade |
-| --- | --- | --- |
-| Resposta de botões, navegação e atalhos | 140 ms | Cor, fundo, borda e escala no pressionamento |
-| Entrada de módulo e painel importado | 240 ms | Opacidade e deslocamento vertical de 5 px |
-
-Os movimentos compartilham a curva `cubic-bezier(.2,.7,.25,1)` e cedem à preferência do sistema por movimento reduzido. A navegação move o foco para o título ou a seção de destino. Os valores financeiros aparecem imediatamente.
-
-## Arquitetura e plano
-
-- `index.html` contém a estrutura comum e as telas. `src/shell.js` coordena rotas, foco e atalhos. Para adicionar um módulo, use uma tela com título próprio e conecte-a à navegação.
-- `src/sales.js` reúne leitura, validação, cálculo e apresentação do CSV de vendas. `styles/sales.css` organiza os gráficos, filtros e tabelas com os tokens compartilhados.
-- As fases seguintes descrevem o escopo previsto. A implementação depende da validação das fontes de dados e do fluxo da loja.
-
-| Fase | Entrega prevista | Critério de aceite |
-| --- | --- | --- |
-| 1 · Vendas | Importação local, filtros, previsão diária e conferência | Totais e recebimentos conferem com a amostra da operadora |
-| 2 · Produtos e estoque | Catálogo por SKU, entradas, saídas, ajustes e saldo | Toda mudança de saldo pode ser explicada por movimentos registrados |
-| 3 · Compras e fornecedores | Fornecedores, importação de NF-e e conferência de itens | Uma nota revisada gera entradas rastreáveis e fica protegida contra importação duplicada |
-| 4 · Financeiro | Fluxo de caixa, fechamento e visão consolidada | Cada entrada tem origem identificada e os fechamentos podem ser conferidos |
-| 5 · Uso em equipe | Autenticação, permissões, histórico e backup | Cada perfil acessa as operações autorizadas e é possível recuperar um backup validado |
-
-Para a versão compartilhada, a arquitetura prevista usa entidades de produto, movimento, fornecedor, compra, venda e recebimento. Definir os identificadores de importação e o contrato de dados antes de integrar módulos. Validar permissão, recuperação e auditoria antes de armazenar relatórios da operação em um serviço compartilhado.
+Execute `node --test` para validar cálculos, importações, contratos do diagnóstico e autenticação do Worker com APIs simuladas. Execute `node scripts/build-cloud.mjs` para empacotar a publicação. As páginas de catálogo, movimentações de estoque, compras, fluxo de caixa, custo médio, demonstrativos e marketing indicam o estado de desenvolvimento. O esquema relacional prepara essas integrações.
