@@ -16,6 +16,7 @@ test("protege páginas, dados e Gemini com lista de acesso e MFA", async t => {
   let geminiCalls = 0;
   let authorizationStatus = 200;
   let unreachable = false;
+  let redirectAuth = false;
 
   const env = {
     SUPABASE_URL: "https://example.supabase.co",
@@ -34,13 +35,17 @@ test("protege páginas, dados e Gemini com lista de acesso e MFA", async t => {
       return Response.json({ candidates: [{ content: { parts: [{ text: "Resumo simulado." }] } }] });
     }
     assert.equal(options.headers.apikey, "sb_publishable_mock");
+    assert.equal(options.redirect, "manual");
 
     if (path === "/rest/v1/rpc/silvia_store_access") {
       if (authorizationStatus !== 200) return new Response(null, { status: authorizationStatus });
       const level = allowed ? authorization === "Bearer " + weak ? 1 : authorization === "Bearer " + strong && verified ? 2 : 0 : 0;
       return Response.json(level);
     }
-    if (path === "/auth/v1/token") return Response.json({ access_token: weak, refresh_token: "must-stay-server-side" });
+    if (path === "/auth/v1/token") {
+      if (redirectAuth) return Response.redirect("https://elsewhere.example", 307);
+      return Response.json({ access_token: weak, refresh_token: "must-stay-server-side" });
+    }
     if (path === "/auth/v1/user") return Response.json({ factors: enrolled ? [{ id: factor, factor_type: "totp",
       status: verified ? "verified" : "unverified" }] : [] });
     if (path === "/auth/v1/factors") {
@@ -87,6 +92,9 @@ test("protege páginas, dados e Gemini com lista de acesso e MFA", async t => {
     unreachable = true;
     await expectUnavailable("SIL-02");
     unreachable = false;
+    redirectAuth = true;
+    await expectUnavailable("SIL-05");
+    redirectAuth = false;
     authorizationStatus = 404;
     await expectUnavailable("SIL-03");
     authorizationStatus = 200;

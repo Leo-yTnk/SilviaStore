@@ -12,6 +12,8 @@ const loginError = "E-mail ou senha inválidos para este acesso.";
 const unavailable = {
   config: ["SIL-01", "A configuração do Supabase precisa ser revisada."],
   connection: ["SIL-02", "A Loja Silvia não conseguiu conectar ao Supabase."],
+  redirect: ["SIL-05", "O endereço do Supabase redirecionou a conexão. Confira a URL do projeto."],
+  timeout: ["SIL-06", "O Supabase demorou para responder. Tente novamente em instantes."],
   access: ["SIL-03", "Não foi possível conferir a lista de acesso no Supabase."],
   worker: ["SIL-04", "Acesso temporariamente indisponível."]
 };
@@ -80,8 +82,11 @@ async function supabase(env, path, token, body, method = body === undefined ? "G
   if (base.protocol !== "https:" || base.username || base.password || !key?.startsWith("sb_publishable_")) {
     throw new AccessUnavailable("config");
   }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
+  let response;
   try {
-    return await fetch(new URL(path, base), {
+    response = await fetch(new URL(path, base), {
       method,
       headers: {
         apikey: key,
@@ -89,12 +94,18 @@ async function supabase(env, path, token, body, method = body === undefined ? "G
         ...(body !== undefined && { "Content-Type": "application/json" })
       },
       body: body === undefined ? undefined : JSON.stringify(body),
-      redirect: "error",
-      signal: AbortSignal.timeout(10000)
+      redirect: "manual",
+      signal: controller.signal
     });
   } catch {
-    throw new AccessUnavailable("connection");
+    throw new AccessUnavailable(controller.signal.aborted ? "timeout" : "connection");
+  } finally {
+    clearTimeout(timer);
   }
+  if (response.status >= 300 && response.status < 400) {
+    throw new AccessUnavailable("redirect", response.status);
+  }
+  return response;
 }
 
 async function accessLevel(env, token) {
