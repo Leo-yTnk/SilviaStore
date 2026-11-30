@@ -186,9 +186,9 @@ button:active, .button:active, .shortcut:active { transform: scale(.98); }
 }
 @media (max-width: 760px) {
   .app-shell { display: block; }
-  .sidebar { position: relative; height: auto; padding: .9rem 1rem; gap: 0; border: 0; border-bottom: 1px solid var(--border); }
+  .sidebar { position: static; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; height: auto; padding: .9rem 1rem; gap: var(--space-2); border: 0; border-bottom: 1px solid var(--border); }
   .sidebar-foot { display: none; }
-  .theme-toggle { position: absolute; right: 1rem; top: .95rem; width: auto; }
+  .theme-toggle { width: auto; margin-top: 0; }
   .primary-nav {
     position: fixed; z-index: 3; inset: auto 0 max(.75rem, env(safe-area-inset-bottom));
     width: min(calc(100% - 1.5rem), 26rem); margin-inline: auto;
@@ -206,7 +206,8 @@ button:active, .button:active, .shortcut:active { transform: scale(.98); }
   .shortcut-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 360px) {
-  .theme-toggle { padding-inline: .65rem; font-size: .8rem; }
+  .theme-toggle { width: 2.75rem; padding: 0; justify-content: center; }
+  .theme-toggle span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
