@@ -9,6 +9,21 @@ const publicAssets = new Set(["/src/login.js", "/src/theme.js", "/styles/system.
 const appAssets = new Set(["/src/shell.js", "/src/sales.js", "/src/summary.js", "/src/account.js", "/styles/sales.css"]);
 const loginError = "E-mail ou senha inválidos para este acesso.";
 
+const unavailable = {
+  config: ["SIL-01", "A configuração do Supabase precisa ser revisada."],
+  connection: ["SIL-02", "A Loja Silvia não conseguiu conectar ao Supabase."],
+  access: ["SIL-03", "Não foi possível conferir a lista de acesso no Supabase."],
+  worker: ["SIL-04", "Acesso temporariamente indisponível."]
+};
+
+class AccessUnavailable extends Error {
+  constructor(stage, upstreamStatus) {
+    super(stage);
+    this.stage = stage;
+    this.upstreamStatus = upstreamStatus;
+  }
+}
+
 function secure(response) {
   response.headers.set("Cache-Control", "private, no-store");
   response.headers.set("Referrer-Policy", "no-referrer");
@@ -55,35 +70,48 @@ async function readJson(request) {
 }
 
 async function supabase(env, path, token, body, method = body === undefined ? "GET" : "POST") {
-  const base = new URL(env.SUPABASE_URL);
-  if (base.protocol !== "https:" || base.username || base.password || !env.SUPABASE_PUBLISHABLE_KEY?.startsWith("sb_publishable_")) {
-    throw new Error("Supabase indisponível.");
+  const key = env.SUPABASE_PUBLISHABLE_KEY?.trim();
+  let base;
+  try {
+    base = new URL(env.SUPABASE_URL?.trim());
+  } catch {
+    throw new AccessUnavailable("config");
   }
-  return fetch(new URL(path, base), {
-    method,
-    headers: {
-      apikey: env.SUPABASE_PUBLISHABLE_KEY,
-      ...(token && { Authorization: `Bearer ${token}` }),
-      ...(body !== undefined && { "Content-Type": "application/json" })
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    redirect: "error",
-    signal: AbortSignal.timeout(10000)
-  });
+  if (base.protocol !== "https:" || base.username || base.password || !key?.startsWith("sb_publishable_")) {
+    throw new AccessUnavailable("config");
+  }
+  try {
+    return await fetch(new URL(path, base), {
+      method,
+      headers: {
+        apikey: key,
+        ...(token && { Authorization: `Bearer ${token}` }),
+        ...(body !== undefined && { "Content-Type": "application/json" })
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      redirect: "error",
+      signal: AbortSignal.timeout(10000)
+    });
+  } catch {
+    throw new AccessUnavailable("connection");
+  }
 }
 
 async function accessLevel(env, token) {
   if (!token) return 0;
   const response = await supabase(env, "/rest/v1/rpc/silvia_store_access", token, {});
   if ([401, 403].includes(response.status)) return 0;
-  if (!response.ok) throw new Error("Autorização indisponível.");
-  return response.json();
+  if (!response.ok) throw new AccessUnavailable("access", response.status);
+  const access = await response.json().catch(() => null);
+  if (![0, 1, 2].includes(access)) throw new AccessUnavailable("access", response.status);
+  return access;
 }
 
 async function totpFactors(env, token) {
   const response = await supabase(env, "/auth/v1/user", token);
-  if (!response.ok) throw new Error("Conta indisponível.");
-  const { factors = [] } = await response.json();
+  if (!response.ok) throw new AccessUnavailable("connection", response.status);
+  const { factors } = await response.json();
+  if (factors == null) return [];
   return factors.filter(factor => factor.factor_type === "totp" && uuid.test(factor.id));
 }
 
@@ -114,6 +142,8 @@ async function handleAuth(request, env, path) {
     const response = await supabase(env, "/auth/v1/token?grant_type=password", "", { email: email.trim(), password });
     if (!response.ok) {
       if (response.status === 429) return json(429, { error: "Muitas tentativas. Aguarde e tente novamente." });
+      if (response.status === 401) throw new AccessUnavailable("config", response.status);
+      if (response.status >= 500) throw new AccessUnavailable("connection", response.status);
       return json(401, { error: loginError });
     }
     const session = await response.json();
@@ -191,8 +221,11 @@ export default {
         return json(status, body);
       }
       return await serveAsset(env, request, home ? "/index.html" : pathname);
-    } catch {
-      return json(503, { error: "Acesso temporariamente indisponível." });
+    } catch (failure) {
+      const stage = failure instanceof AccessUnavailable ? failure.stage : "worker";
+      const [code, message] = unavailable[stage];
+      console.warn("SilviaStore access unavailable", { code, upstreamStatus: failure instanceof AccessUnavailable ? failure.upstreamStatus : undefined });
+      return json(503, { error: `${message} (${code})` });
     }
   }
 };

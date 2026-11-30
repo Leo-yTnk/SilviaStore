@@ -14,6 +14,8 @@ test("protege páginas, dados e Gemini com lista de acesso e MFA", async t => {
   let verified = false;
   let enrolled = false;
   let geminiCalls = 0;
+  let authorizationStatus = 200;
+  let unreachable = false;
 
   const env = {
     SUPABASE_URL: "https://example.supabase.co",
@@ -23,6 +25,7 @@ test("protege páginas, dados e Gemini com lista de acesso e MFA", async t => {
     AUTH_RATE_LIMIT: { limit: async () => ({ success: attemptsAllowed }) }
   };
   t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (unreachable) throw new TypeError("network failure");
     const path = new URL(url).pathname;
     const authorization = options.headers.Authorization;
     if (url.hostname === "generativelanguage.googleapis.com" || String(url).startsWith("https://generativelanguage.googleapis.com/")) {
@@ -33,6 +36,7 @@ test("protege páginas, dados e Gemini com lista de acesso e MFA", async t => {
     assert.equal(options.headers.apikey, "sb_publishable_mock");
 
     if (path === "/rest/v1/rpc/silvia_store_access") {
+      if (authorizationStatus !== 200) return new Response(null, { status: authorizationStatus });
       const level = allowed ? authorization === "Bearer " + weak ? 1 : authorization === "Bearer " + strong && verified ? 2 : 0 : 0;
       return Response.json(level);
     }
@@ -66,6 +70,27 @@ test("protege páginas, dados e Gemini com lista de acesso e MFA", async t => {
 
   const totals = { count: 2, gross: 3000, net: 2700, fee: 300, netCount: 2, feeCount: 2 };
   const credentials = { email: "loja@example.com", password: "mock-password" };
+
+  await t.test("distingue configuração inválida, indisponibilidade e migração ausente", async () => {
+    const login = () => send("/api/auth/login", { body: credentials });
+    const expectUnavailable = async code => {
+      const response = await login();
+      assert.equal(response.status, 503);
+      assert.equal(response.headers.get("Set-Cookie"), null);
+      assert.match((await response.json()).error, new RegExp(code));
+    };
+    t.mock.method(console, "warn", () => {});
+    env.SUPABASE_URL = "example.supabase.co";
+    await expectUnavailable("SIL-01");
+    env.SUPABASE_URL = " https://example.supabase.co ";
+    env.SUPABASE_PUBLISHABLE_KEY = " sb_publishable_mock ";
+    unreachable = true;
+    await expectUnavailable("SIL-02");
+    unreachable = false;
+    authorizationStatus = 404;
+    await expectUnavailable("SIL-03");
+    authorizationStatus = 200;
+  });
 
   await t.test("visita sem sessão só carrega a tela de login", async () => {
     const home = await send("/");
