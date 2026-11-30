@@ -12,6 +12,8 @@ Os dados ficam na memória da página e se encerram ao recarregar. Os campos de 
 
 ## Sistema visual
 
+Inter é usada no corpo e nos controles. Inter Tight é usada nos títulos. As fontes variáveis são importadas por `styles/fonts.css`, com arquivos locais e licenças SIL Open Font License em `assets/fonts/`.
+
 As referências do iPhone orientaram a hierarquia de títulos, os grupos com divisores internos, os ícones sobre fundos coloridos e a navegação compacta. A composição, a paleta índigo e a navegação lateral são próprias da Loja Silvia. Os modos claro e escuro compartilham os mesmos componentes, com cores semânticas próprias. A escolha de tema é a única preferência salva neste navegador. No celular, o menu fica na parte inferior e as tabelas mantêm rolagem horizontal.
 
 | Elemento | Implementação |
