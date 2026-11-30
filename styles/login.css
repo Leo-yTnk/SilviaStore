@@ -1,0 +1,11 @@
+body { min-height: 100dvh; display: grid; place-items: center; padding: 1rem; }
+.login { width: min(100%, 27rem); padding: clamp(1.25rem, 5vw, 2rem); display: grid; gap: 1.25rem; }
+.login h1 { font-size: clamp(1.75rem, 6vw, 2.5rem); }
+.login form { display: grid; gap: 1rem; }
+.login label { display: grid; gap: .35rem; font-weight: 600; }
+.login input { min-height: 2.75rem; width: 100%; padding: .5rem .7rem; font: inherit; color: var(--text); background: var(--surface-raised); border: 1px solid var(--border-strong); border-radius: var(--radius-md); }
+.login [hidden] { display: none; }
+#setup > * + * { margin-top: .7rem; }
+#qr-code { display: block; padding: .5rem; background: white; max-width: 100%; height: auto; border-radius: var(--radius-md); }
+#qr-code[hidden] { display: none; }
+#setup-key { overflow-wrap: anywhere; user-select: all; }

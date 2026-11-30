@@ -19,6 +19,32 @@ Os dados ficam na memória da página e se encerram ao recarregar. Os campos de 
 
 O botão envia ao Gemini a contagem de vendas e os totais de valor bruto, líquido e taxas, com a cobertura desses campos. O CSV e os registros individuais ficam no navegador. O servidor atende apenas no próprio computador. Para uso em equipe, o Gemini precisa de um servidor autenticado com a chave configurada no ambiente.
 
+## Publicação privada
+
+O Cloudflare Worker serve a home somente após o Supabase validar a sessão e o segundo fator. A lista de acesso no PostgreSQL tem duas vagas, por UUID das contas. O navegador recebe um cookie de sessão protegido. O primeiro acesso de cada conta pede a configuração de um autenticador TOTP. A sessão dura até uma hora e exige novo login quando expira.
+
+### Supabase
+
+1. No projeto escolhido, mantenha o provedor Email ativo. Desative novos cadastros públicos e habilite o cadastro e a verificação de fatores TOTP. Deixe desativados os outros métodos de MFA se não forem usados nesse projeto.
+2. Abra **Authentication → Users** e crie as duas contas individualmente, com e-mail confirmado e senhas iniciais fortes entregues de forma privada. Copie o UUID de cada usuário.
+3. No **SQL Editor**, execute `supabase/migrations/20261130164000_silvia_store_access.sql`. Depois execute o comando abaixo substituindo os UUIDs. A vaga 1 é para a primeira conta e a vaga 2 é para a segunda.
+
+```sql
+insert into silvia_private.members (slot, user_id)
+values (1, 'UUID_DA_PRIMEIRA_CONTA'::uuid), (2, 'UUID_DA_SEGUNDA_CONTA'::uuid);
+```
+
+A Data API do Supabase precisa expor o esquema `public` para chamar a função de autorização. A tabela de membros fica no esquema privado com RLS e sem acesso direto pelos papéis da aplicação. Para revogar um acesso, remova o membro no SQL Editor. Os CSVs e registros individuais de vendas continuam no navegador.
+
+### GitHub Actions e Cloudflare
+
+1. No Cloudflare, ative o subdomínio `workers.dev` em **Workers & Pages** e gere um token com edição de Workers restrito à conta da loja.
+2. No GitHub, em **Settings → Secrets and variables → Actions**, crie o secret `CLOUDFLARE_API_TOKEN` e a variável `CLOUDFLARE_ACCOUNT_ID`. O workflow **Loja Silvia · Cloudflare** executa os testes e publica a cada envio à `main`. Para o primeiro deploy, use **Run workflow** depois de configurar os valores.
+3. No Worker `silvia-store`, em **Settings → Variables and Secrets**, adicione `SUPABASE_URL` (URL do projeto), `SUPABASE_PUBLISHABLE_KEY` (chave publicável, sem privilégios administrativos) e, para o resumo, `GEMINI_API_KEY` como secret. Use a URL HTTPS publicada pelo Worker. Enquanto o Supabase não estiver configurado, a home fica bloqueada.
+4. Entre com cada conta e confirme o código do autenticador. Em uma janela anônima, verifique que a home redireciona para o login e que uma conta fora da lista também fica bloqueada.
+
+O servidor local em Node é uma opção para desenvolvimento no próprio computador e roda fora do fluxo de autenticação da nuvem. Mantenha o Worker como endereço da versão compartilhada.
+
 ## Sistema visual
 
 Inter é usada no corpo e nos controles. Inter Tight é usada nos títulos. As fontes variáveis são importadas por `styles/fonts.css`, com arquivos locais e licenças SIL Open Font License em `assets/fonts/`.

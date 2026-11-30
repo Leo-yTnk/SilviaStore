@@ -1,0 +1,198 @@
+import { generateSummary } from "../api/gemini.mjs";
+
+const cookieName = "__Host-silvia";
+const jwt = /^[\w-]+\.[\w-]+\.[\w-]+$/;
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const authActions = new Set(["/api/auth/login", "/api/auth/enroll", "/api/auth/verify", "/api/auth/logout"]);
+const publicAssets = new Set(["/src/login.js", "/src/theme.js", "/styles/system.css", "/styles/fonts.css",
+  "/styles/login.css", "/assets/fonts/inter-latin.woff2", "/assets/fonts/inter-tight-latin.woff2"]);
+const appAssets = new Set(["/src/shell.js", "/src/sales.js", "/src/summary.js", "/src/account.js", "/styles/sales.css"]);
+const loginError = "E-mail ou senha inválidos para este acesso.";
+
+function secure(response) {
+  response.headers.set("Cache-Control", "private, no-store");
+  response.headers.set("Referrer-Policy", "no-referrer");
+  response.headers.set("X-Content-Type-Options", "nosniff");
+  response.headers.set("X-Frame-Options", "DENY");
+  return response;
+}
+
+function json(status, body, headers) {
+  return secure(Response.json(body, { status, headers }));
+}
+
+function goToLogin() {
+  return secure(new Response(null, { status: 303, headers: { Location: "/login" } }));
+}
+
+function cookie(token, seconds) {
+  return `${cookieName}=${token}; Path=/; Max-Age=${seconds}; HttpOnly; Secure; SameSite=Strict`;
+}
+
+function accessToken(request) {
+  const match = request.headers.get("Cookie")?.split(/;\s*/).find(value => value.startsWith(cookieName + "="));
+  const token = match?.slice(cookieName.length + 1);
+  return jwt.test(token ?? "") ? token : "";
+}
+
+async function readJson(request) {
+  if (request.headers.get("Content-Type")?.split(";")[0] !== "application/json" || !request.body) return null;
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder();
+  let size = 0;
+  let text = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > 2048) {
+      await reader.cancel();
+      return null;
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  try { return JSON.parse(text + decoder.decode()); } catch { return null; }
+}
+
+async function supabase(env, path, token, body, method = body === undefined ? "GET" : "POST") {
+  const base = new URL(env.SUPABASE_URL);
+  if (base.protocol !== "https:" || base.username || base.password || !env.SUPABASE_PUBLISHABLE_KEY?.startsWith("sb_publishable_")) {
+    throw new Error("Supabase indisponível.");
+  }
+  return fetch(new URL(path, base), {
+    method,
+    headers: {
+      apikey: env.SUPABASE_PUBLISHABLE_KEY,
+      ...(token && { Authorization: `Bearer ${token}` }),
+      ...(body !== undefined && { "Content-Type": "application/json" })
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    redirect: "error",
+    signal: AbortSignal.timeout(10000)
+  });
+}
+
+async function accessLevel(env, token) {
+  if (!token) return 0;
+  const response = await supabase(env, "/rest/v1/rpc/silvia_store_access", token, {});
+  if ([401, 403].includes(response.status)) return 0;
+  if (!response.ok) throw new Error("Autorização indisponível.");
+  return response.json();
+}
+
+async function totpFactors(env, token) {
+  const response = await supabase(env, "/auth/v1/user", token);
+  if (!response.ok) throw new Error("Conta indisponível.");
+  const { factors = [] } = await response.json();
+  return factors.filter(factor => factor.factor_type === "totp" && uuid.test(factor.id));
+}
+
+async function serveAsset(env, request, path) {
+  const target = new URL(path, request.url);
+  const response = await env.ASSETS.fetch(new Request(target, { method: request.method }));
+  return secure(new Response(response.body, { status: response.status, headers: response.headers }));
+}
+
+async function handleAuth(request, env, path) {
+  const token = accessToken(request);
+  if (path === "/api/auth/logout") {
+    if (token) await supabase(env, "/auth/v1/logout?scope=local", token, {}).catch(() => {});
+    return json(200, { signedOut: true }, { "Set-Cookie": cookie("", 0) });
+  }
+  const ip = request.headers.get("CF-Connecting-IP") || "local";
+  const { success } = await env.AUTH_RATE_LIMIT.limit({ key: ip });
+  if (!success) return json(429, { error: "Muitas tentativas. Aguarde um minuto." });
+
+  const body = await readJson(request);
+  if (!body || typeof body !== "object") return json(400, { error: "Dados de entrada inválidos." });
+
+  if (path === "/api/auth/login") {
+    const { email, password } = body;
+    if (typeof email !== "string" || email.length > 254 || typeof password !== "string" || !password) {
+      return json(400, { error: loginError });
+    }
+    const response = await supabase(env, "/auth/v1/token?grant_type=password", "", { email: email.trim(), password });
+    if (!response.ok) {
+      if (response.status === 429) return json(429, { error: "Muitas tentativas. Aguarde e tente novamente." });
+      return json(401, { error: loginError });
+    }
+    const session = await response.json();
+    if (!jwt.test(session.access_token ?? "") || await accessLevel(env, session.access_token) !== 1) {
+      return json(401, { error: loginError });
+    }
+    const factors = await totpFactors(env, session.access_token);
+    const factorId = factors.find(factor => factor.status === "verified")?.id ?? null;
+    return json(200, { factorId }, { "Set-Cookie": cookie(session.access_token, 300) });
+  }
+
+  if (await accessLevel(env, token) !== 1) return json(401, { error: "Entre novamente para verificar o autenticador." });
+  const factors = await totpFactors(env, token);
+  const verified = factors.some(factor => factor.status === "verified");
+
+  if (path === "/api/auth/enroll") {
+    if (verified) return json(409, { error: "Já existe um autenticador. Entre novamente para usá-lo." });
+    for (const factor of factors.filter(item => item.status === "unverified")) {
+      const removal = await supabase(env, `/auth/v1/factors/${factor.id}`, token, undefined, "DELETE");
+      if (!removal.ok) return json(502, { error: "Não foi possível reiniciar a configuração do autenticador." });
+    }
+    const response = await supabase(env, "/auth/v1/factors", token, { factor_type: "totp", friendly_name: "Loja Silvia" });
+    if (!response.ok) return json(502, { error: "Não foi possível configurar o autenticador." });
+    const factor = await response.json();
+    if (!uuid.test(factor.id) || typeof factor.totp?.secret !== "string") throw new Error("Fator inválido.");
+    const qrCode = factor.totp.qr_code;
+    const qr = typeof qrCode === "string" && qrCode.trimStart().startsWith("<svg") ?
+      "data:image/svg+xml;charset=utf-8," + encodeURIComponent(qrCode) :
+      typeof qrCode === "string" && qrCode.startsWith("data:image/svg+xml;") ? qrCode : null;
+    return json(200, { factorId: factor.id, secret: factor.totp.secret, qr });
+  }
+
+  const { factorId, code } = body;
+  const allowed = typeof factorId === "string" && factors.some(factor =>
+    factor.id === factorId && factor.status === (verified ? "verified" : "unverified"));
+  if (!allowed || typeof code !== "string" || !/^\d{6}$/.test(code)) {
+    return json(400, { error: "Digite o código de seis dígitos do autenticador." });
+  }
+  const endpoint = `/auth/v1/factors/${factorId}`;
+  const challenge = await supabase(env, endpoint + "/challenge", token, {});
+  if (!challenge.ok) return json(429, { error: "Aguarde e tente verificar novamente." });
+  const { id } = await challenge.json();
+  if (!uuid.test(id)) throw new Error("Desafio inválido.");
+  const verification = await supabase(env, endpoint + "/verify", token, { challenge_id: id, code });
+  if (!verification.ok) return json(401, { error: "Código inválido ou expirado. Tente novamente." });
+  const session = await verification.json();
+  if (!jwt.test(session.access_token ?? "") || await accessLevel(env, session.access_token) !== 2) {
+    return json(403, { error: "Não foi possível confirmar o segundo fator." });
+  }
+  return json(200, { authenticated: true }, { "Set-Cookie": cookie(session.access_token, 3600) });
+}
+
+export default {
+  async fetch(request, env) {
+    const { pathname, origin } = new URL(request.url);
+    const read = request.method === "GET" || request.method === "HEAD";
+    const home = pathname === "/" || pathname === "/index.html";
+    const api = pathname === "/api/gemini-summary" || authActions.has(pathname);
+
+    try {
+      if (read && pathname === "/login") return await serveAsset(env, request, "/login.html");
+      if (read && publicAssets.has(pathname)) return await serveAsset(env, request, pathname);
+      if (api && (request.method !== "POST" || request.headers.get("Origin") !== origin)) {
+        return json(403, { error: "Abra a Loja Silvia para usar este recurso." });
+      }
+      if (authActions.has(pathname)) return await handleAuth(request, env, pathname);
+      if ((!read || !(home || appAssets.has(pathname))) && !api) return json(404, { error: "Página não encontrada." });
+
+      if (await accessLevel(env, accessToken(request)) !== 2) {
+        return home ? goToLogin() : json(401, { error: "Entre com o autenticador para continuar." });
+      }
+      if (api) {
+        const data = await readJson(request);
+        const { status, body } = await generateSummary(data, env.GEMINI_API_KEY);
+        return json(status, body);
+      }
+      return await serveAsset(env, request, home ? "/index.html" : pathname);
+    } catch {
+      return json(503, { error: "Acesso temporariamente indisponível." });
+    }
+  }
+};

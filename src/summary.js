@@ -4,16 +4,17 @@
   const button = $("gemini-generate");
   const status = $("gemini-status");
   const result = $("gemini-result");
-  const localServer = location.origin === "http://127.0.0.1:4173";
+  const cloud = document.querySelector('meta[name="silvia-runtime"][content="cloudflare"]');
+  const server = cloud || location.origin === "http://127.0.0.1:4173";
   let pending;
 
   function resetSummary() {
     pending?.abort();
     pending = null;
-    button.disabled = !localServer || !sales.length;
+    button.disabled = !server || !sales.length;
     result.textContent = "";
     result.hidden = true;
-    if (!localServer) {
+    if (!server) {
       status.textContent = "Abra a Loja Silvia pelo servidor local para usar o Gemini.";
     } else if (!sales.length) {
       status.textContent = "Importe um relatório ou abra o exemplo para gerar o resumo.";
@@ -45,6 +46,10 @@
       });
       const payload = await response.json().catch(() => null);
       if (pending !== request) return;
+      if (response.status === 401) {
+        location.replace('/login');
+        return;
+      }
       if (!response.ok || !payload?.summary) {
         status.textContent = payload?.error || "Inicie a Loja Silvia com o servidor local e tente novamente.";
         return;
@@ -53,7 +58,7 @@
       result.hidden = false;
       status.textContent = demo ? "Resumo do exemplo fictício." : "Resumo gerado a partir do relatório aberto.";
     } catch {
-      if (pending === request) status.textContent = "Falha de conexão com o servidor local. Tente novamente.";
+      if (pending === request) status.textContent = "Falha de conexão. Tente novamente.";
     } finally {
       if (pending === request) {
         pending = null;

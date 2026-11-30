@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Entrar · Loja Silvia</title>
+  <script src="/src/theme.js"></script>
+  <link rel="stylesheet" href="/styles/system.css">
+  <link rel="stylesheet" href="/styles/login.css">
+  <script src="/src/login.js" defer></script>
+</head>
+<body>
+  <main class="panel login" aria-labelledby="login-title">
+    <span class="brand-mark" aria-hidden="true">S</span>
+    <h1 id="login-title">Entrar na Loja Silvia</h1>
+    <form id="login-form">
+      <label>E-mail<input name="email" type="email" autocomplete="username" maxlength="254" required></label>
+      <label>Senha<input name="password" type="password" autocomplete="current-password" required></label>
+      <button class="button primary" type="submit">Continuar</button>
+    </form>
+    <button class="button primary" id="enroll" type="button" hidden>Configurar autenticador</button>
+    <form id="verify-form" hidden>
+      <div id="setup" hidden>
+        <p>Escaneie o QR code com seu aplicativo autenticador ou use a chave de configuração manual.</p>
+        <img id="qr-code" width="180" height="180" alt="QR code para configurar o autenticador" hidden>
+        <details>
+          <summary>Chave de configuração manual</summary>
+          <code id="setup-key"></code>
+        </details>
+      </div>
+      <label>Código do autenticador
+        <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+      </label>
+      <button class="button primary" type="submit">Entrar</button>
+    </form>
+    <button class="button" id="restart" type="button" hidden>Voltar ao login</button>
+    <p class="muted" id="login-status" role="status"></p>
+  </main>
+</body>
+</html>

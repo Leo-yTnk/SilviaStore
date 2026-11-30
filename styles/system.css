@@ -223,3 +223,8 @@ button:active, .button:active, .shortcut:active { transform: scale(.98); }
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
   button:active, .button:active, .shortcut:active { transform: none; }
 }
+
+.account-heading { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: var(--space-3); }
+#account-status { width: 100%; }
+#account-status:empty { display: none; }
+#account-signout[hidden] { display: none; }

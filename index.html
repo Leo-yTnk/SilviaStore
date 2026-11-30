@@ -13,6 +13,7 @@
   <script src="src/shell.js" defer></script>
   <script src="src/sales.js" defer></script>
   <script src="src/summary.js" defer></script>
+  <script src="src/account.js" defer></script>
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" class="icon-library" aria-hidden="true"><symbol id="i-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
@@ -42,9 +43,13 @@
     </aside>
     <main id="conteudo" class="main-area" tabindex="-1">
       <section class="view" id="overview-view" aria-labelledby="overview-title">
-        <header class="page-heading">
-          <h1 id="overview-title" tabindex="-1">Visão geral</h1>
-          <p class="subtitle muted">Acompanhe a operação da Loja Silvia.</p>
+        <header class="page-heading account-heading">
+          <div>
+            <h1 id="overview-title" tabindex="-1">Visão geral</h1>
+            <p class="subtitle muted">Acompanhe a operação da Loja Silvia.</p>
+          </div>
+          <button class="button" type="button" id="account-signout" hidden>Sair</button>
+          <p class="muted" id="account-status" role="status"></p>
         </header>
         <article class="feature">
           <div class="feature-copy">
