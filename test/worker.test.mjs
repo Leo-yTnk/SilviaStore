@@ -34,6 +34,16 @@ test("protege páginas, dados e Gemini com lista de acesso e MFA", async t => {
     if (url.hostname === "generativelanguage.googleapis.com" || String(url).startsWith("https://generativelanguage.googleapis.com/")) {
       geminiCalls++;
       assert.equal(options.headers["x-goog-api-key"], "mock-key");
+      const body = JSON.parse(options.body);
+      const prompt = body.contents[0].parts[0].text;
+      assert.match(prompt, /Resumo executivo/);
+      assert.match(prompt, /Diagnóstico/);
+      assert.match(prompt, /Sugestões prioritárias/);
+      assert.match(prompt, /Dados a acompanhar/);
+      assert.match(prompt, /Não trate líquido do CSV como lucro nem como recebimento confirmado/);
+      assert.match(prompt, /Valor médio bruto por registro/);
+      assert.match(prompt, /totais conciliam aritmeticamente/);
+      assert.equal(body.generationConfig.maxOutputTokens, 1600);
       return Response.json({ candidates: [{ content: { parts: [{ text: "Resumo simulado." }] } }] });
     }
     assert.equal(options.headers.apikey, "sb_publishable_mock");
