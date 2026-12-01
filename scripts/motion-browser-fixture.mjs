@@ -96,9 +96,11 @@ try {
     check(field.alignItems === "center" && picker.justifySelf === "anchor-center", "campo e menu centralizados");
     const directional = CSS.supports("container-type", "anchored") && !reduced;
     check(directional ?
-      picker.transitionProperty.includes("--silvia-select-reveal") && picker.overflow === "hidden" :
-      picker.clipPath === "none" && picker.overflow === "auto",
-    "select usa recorte direcional quando disponível e respeita o movimento reduzido");
+      picker.transitionProperty.includes("--silvia-select-reveal") && picker.transitionProperty.includes("opacity") &&
+        picker.overflow === "hidden" && picker.opacity === "0" :
+      picker.clipPath === "none" && picker.overflow === "auto" && picker.opacity === "1",
+    "select combina recorte direcional e opacidade e respeita o movimento reduzido");
+    check(picker.scrollbarGutter === "auto", "select reserva espaço apenas quando a rolagem exige");
   }
   const option = [...pick.options].find(opt => opt.value === "today");
   if (option) {
