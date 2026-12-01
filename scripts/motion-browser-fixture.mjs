@@ -93,11 +93,12 @@ try {
     check(field.borderTopLeftRadius === "14px" && picker.borderTopLeftRadius === "18px" &&
       field.paddingInlineStart === "12px" && row.paddingInlineStart === "12px" && row.minBlockSize === "44px",
       "select harmoniza raios, alinhamento e alvos de toque");
-      check(field.alignItems === "center" && picker.justifySelf === "anchor-center" &&
-        picker.clipPath.startsWith("inset(50%"), "campo e menu centralizados, com estado recolhido");
-      check(parseFloat(picker.transitionDuration) === (reduced ? 0 : 0.12) &&
-        picker.transitionProperty.includes("clip-path") && !picker.transitionProperty.includes("opacity"),
-        "select expande geometricamente e respeita a preferência de movimento");
+    check(field.alignItems === "center" && picker.justifySelf === "anchor-center", "campo e menu centralizados");
+    const directional = CSS.supports("container-type", "anchored") && !reduced;
+    check(directional ?
+      picker.transitionProperty.includes("--silvia-select-reveal") && picker.overflow === "hidden" :
+      picker.clipPath === "none" && picker.overflow === "auto",
+    "select usa recorte direcional quando disponível e respeita o movimento reduzido");
   }
   const option = [...pick.options].find(opt => opt.value === "today");
   if (option) {
@@ -107,7 +108,9 @@ try {
     const displayed = kpi?.querySelector('[aria-hidden="true"]')?.textContent;
     check(initialMetric !== exact && displayed === (reduced ? exact : initialMetric),
       "KPI separa interpolação visual do valor acessível imediato");
-    pick.value = "last30"; if (!pick.value) pick.selectedIndex = 0; change(pick);
+    pick.value = "imported"; change(pick);
+    check(!pick.selectedOptions[0].disabled && $("bi-imported-range").textContent.includes(older) &&
+      $("bi-range").textContent.includes(older), "período importado mostra as datas reais do lote");
   }
   const points = $("bi-trend").querySelectorAll(".point");
   points[0]?.focus();
@@ -120,6 +123,15 @@ try {
   }));
   const firstChart = timeChart(chartRows(25), "number", "day");
   replaceTrend(chartFixture, firstChart, "synthetic");
+  const plot = firstChart.querySelector(".bi-plot");
+  const middle = plot.querySelectorAll(".point")[1];
+  const hoverAt = y => {
+    const coordinates = new DOMPoint(Number(middle.getAttribute("cx")), y).matrixTransform(plot.getScreenCTM());
+    plot.dispatchEvent(new PointerEvent("pointermove", { clientX: coordinates.x, clientY: coordinates.y }));
+    return firstChart.querySelector(".bi-chart-note").textContent;
+  };
+  const upper = hoverAt(17), lower = hoverAt(213);
+  check(upper === lower && upper.endsWith("25"), "gráfico consulta o mesmo valor em qualquer altura da coluna");
   const secondChart = timeChart(chartRows(60), "number", "day");
   const pointsFinal = secondChart.querySelector(".series").getAttribute("points");
   const areaFinal = secondChart.querySelector(".area").getAttribute("points");

@@ -3,12 +3,13 @@ import { reveal } from "./motion.mjs";
 import { showGoals } from "./goals-view.mjs";
 import { updateDiagnosis } from "./diagnosis-view.mjs";
 import { formatDay } from "./csv.mjs";
-import { abc, breakdown, comparePeriod, difference, groups, isoDay, metrics, operatingDays, periodFor,
+import { abc, breakdown, comparePeriod, difference, groups, importedPeriod, isoDay, metrics, operatingDays, periodFor,
   receivableDays, receiptTrends, report, todaySP, trends } from "./metrics.mjs";
 import { store } from "./bi-store.mjs";
 import { $, bars, dateTime, el, empty, heatmap, kpi, panel, rangeText, replaceRankPanels, replaceTrend, table, timeChart, updateKpis, valueOf } from "./bi-ui.mjs";
 
 const periodInput = $("bi-period");
+const importedOption = periodInput.querySelector('[value="imported"]');
 const today = todaySP();
 $("bi-from").value = isoDay(today - 29);
 $("bi-to").value = isoDay(today);
@@ -169,7 +170,13 @@ function refresh() {
   const dated = todaySP();
   const custom = periodInput.value === "custom";
   for (const node of document.querySelectorAll("[data-custom]")) node.hidden = !custom;
-  const range = periodFor(periodInput.value, dated, $("bi-from").value, $("bi-to").value);
+  const data = store.data();
+  const coverage = importedPeriod(data);
+  importedOption.disabled = !coverage;
+  $("bi-imported-range").textContent = coverage ?
+    "Dados importados · " + rangeText(coverage) : "Nenhum registro importado com data.";
+  const range = periodInput.value === "imported" ? coverage :
+    periodFor(periodInput.value, dated, $("bi-from").value, $("bi-to").value);
   const active = store.state.batches.filter(batch => !batch.reversed);
   const last = active.at(-1);
   $("bi-update").textContent = last ? "Última importação ativa · " + dateTime(last.created) : "Nenhuma importação confirmada";
@@ -179,7 +186,8 @@ function refresh() {
   if (!range) {
     current = null;
     reportInputs = null;
-    $("bi-range").textContent = "Informe um intervalo válido de até dez anos.";
+    $("bi-range").textContent = periodInput.value === "imported" ?
+      "Importe registros com data para usar este período." : "Informe um intervalo válido de até dez anos.";
     $("finance-detail").replaceChildren(empty("Selecione um período válido na Visão geral."));
     $("finance-period").textContent = "";
     updateDiagnosis(null);
@@ -192,7 +200,6 @@ function refresh() {
   const sameReport = reportInputs?.selection === selection && reportInputs.batches === store.state.batches &&
     reportInputs.weekdays === weekdays;
   if (sameReport && reportInputs.goals === store.state.goals) return;
-  const data = store.data();
   reportInputs = { selection, batches: store.state.batches, weekdays, goals: store.state.goals };
   if (sameReport) {
     const goal = showGoals(range, data, dated);

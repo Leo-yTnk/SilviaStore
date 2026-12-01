@@ -20,6 +20,16 @@ export function settleMotion() {
 preference?.addEventListener?.("change", event => { if (event.matches) settleMotion(); });
 globalThis.document?.addEventListener("visibilitychange", () => { if (document.hidden) settleMotion(); });
 
+// The anchored query can only style descendants of the picker.
+globalThis.document?.addEventListener("animationstart", event => {
+  if (event.animationName !== "silvia-select-position" || !event.target.matches("select.silvia-select:open")) return;
+
+  const select = event.target;
+  const option = select.options[0];
+  const opensAbove = option &&
+    getComputedStyle(option).getPropertyValue("--silvia-select-picker-above").trim() === "1";
+  select.toggleAttribute("data-picker-above", Boolean(opensAbove));
+});
 export function play(node, frames, options = {}, finish = () => {}) {
   effects.get(node)?.();
   if (!allowsMotion() || !node.animate || !node.isConnected) {

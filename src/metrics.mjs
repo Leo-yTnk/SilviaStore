@@ -46,6 +46,18 @@ export function monthRange(month) {
   return { start, end: +next / dayMs - 1 };
 }
 
+export function importedPeriod(data) {
+  let start = Infinity, end = -Infinity;
+  for (const rows of [data.items, data.payments, data.receipts, data.stock]) {
+    for (const { day } of rows) {
+      if (!Number.isInteger(day)) continue;
+      start = Math.min(start, day);
+      end = Math.max(end, day);
+    }
+  }
+  return start <= end ? { start, end } : null;
+}
+
 export function periodFor(preset, today, from, to) {
   switch (preset) {
     case "today": return { start: today, end: today };

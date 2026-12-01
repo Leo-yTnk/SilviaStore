@@ -29,7 +29,7 @@
 .bi-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
 .bi-filters { display: flex; align-items: end; flex-wrap: wrap; gap: .65rem 1rem; }
 .bi-filters:not(.compact) { margin-block: 1rem; }
-.bi-filters p { flex-basis: 100%; }
+.bi-filter-range { flex-basis: 100%; }
 .bi-filters .muted { margin-top: .25rem; }
 .bi-view label:not(.file-button) { display: grid; gap: .28rem; color: var(--muted); font-size: .78rem; font-weight: 630; min-width: 0; }
 .bi-view input:not([type=checkbox]), .bi-view select { max-width: 100%; min-width: 0; font-size: .875rem; }

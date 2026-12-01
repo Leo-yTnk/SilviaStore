@@ -87,6 +87,7 @@
         </header>
         <div class="panel bi-filters" aria-label="Filtros globais">
           <label>Período<select class="silvia-select" id="bi-period">
+            <option value="imported" disabled>Dados importados</option>
             <option value="today">Hoje</option><option value="yesterday">Ontem</option><option value="7">Últimos 7 dias</option>
             <option value="30" selected>Últimos 30 dias</option><option value="week">Semana atual</option>
             <option value="month">Mês atual</option><option value="year">Ano atual</option><option value="custom">Período personalizado</option>
@@ -94,7 +95,10 @@
           <label>Comparação<select class="silvia-select" id="bi-comparison"><option value="previous">Período anterior equivalente</option><option value="year">Mesmo período do ano anterior</option><option value="off">Sem comparação</option></select></label>
           <label data-custom hidden>De<input id="bi-from" type="date"></label>
           <label data-custom hidden>Até<input id="bi-to" type="date"></label>
-          <p id="bi-range" class="muted" aria-live="polite"></p>
+          <div class="bi-filter-range muted" aria-live="polite">
+            <p id="bi-range"></p>
+            <p id="bi-imported-range"></p>
+          </div>
         </div>
         <div id="bi-empty" class="panel empty-start" hidden><div>
           <span class="tile-icon empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-document"></use></svg></span>

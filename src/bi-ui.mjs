@@ -189,7 +189,8 @@ export function timeChart(rows, kind, bucket, titles = ["Período selecionado", 
   const y = value => bottom - (value - low) / span * (bottom - top);
   const chart = svg("svg", { viewBox: "0 0 " + width + " 250", class: "bi-plot", role: "group", "aria-label": "Série histórica interativa" });
   chart.dataset.scale = JSON.stringify([bucket, kind, titles, width, low, high]);
-  const title = el("p", "Passe o cursor ou use Tab para consultar os valores.", "muted bi-chart-note");
+  const hint = "Passe o cursor ou use Tab para consultar os valores.";
+  const title = el("p", hint, "muted bi-chart-note");
   for (let index = 0; index < 5; index++) {
     const value = low + (high - low || 1) * index / 4;
     if (index && high === low) break;
@@ -209,6 +210,45 @@ export function timeChart(rows, kind, bucket, titles = ["Período selecionado", 
 
   const crosshair = svg("line", { class: "bi-crosshair", y1: top, y2: bottom, visibility: "hidden", "aria-hidden": "true" });
   chart.append(crosshair);
+  function indicate(px, text) {
+    crosshair.setAttribute("x1", px);
+    crosshair.setAttribute("x2", px);
+    crosshair.setAttribute("visibility", "visible");
+    title.textContent = text;
+  }
+
+  function clearPointer() {
+    const focused = document.activeElement;
+    if (chart.contains(focused) && focused.matches(".point")) {
+      indicate(focused.getAttribute("cx"), focused.getAttribute("aria-label"));
+      return;
+    }
+    crosshair.setAttribute("visibility", "hidden");
+    title.textContent = hint;
+  }
+
+  let hoveredIndex = -1;
+  chart.addEventListener("pointermove", event => {
+    const matrix = chart.getScreenCTM();
+    if (!matrix) return;
+    const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+    if (point.x < left || point.x > right || point.y < top || point.y > bottom) {
+      if (hoveredIndex !== -1) clearPointer();
+      hoveredIndex = -1;
+      return;
+    }
+    const index = Math.round((point.x - left) / (right - left) * (rows.length - 1));
+    if (index === hoveredIndex) return;
+    hoveredIndex = index;
+    const row = rows[index];
+    const details = keys.map(key => {
+      const item = row[key];
+      const series = titles[key === "current" ? 0 : 1];
+      return item ? series + " · " + formatDay(item.day) + " · " +
+        (item.value == null ? "Sem dados" : valueOf(item.value, kind)) : null;
+    }).filter(Boolean);
+    indicate(x(index), details.join("  |  "));
+  });
   for (const key of keys) {
     const earlier = key === "previous";
     const titleIndex = earlier ? 1 : 0;
@@ -235,22 +275,23 @@ export function timeChart(rows, kind, bucket, titles = ["Período selecionado", 
         const circle = svg("circle", { cx: px, cy: py, r: rows.length > 70 ? 2 : 4, tabindex: 0, "aria-label": text, class: "point" + (earlier ? " previous" : "") });
         circle.dataset.point = key + ":" + day;
         circle.append(svg("title", {}, text));
-        const indicate = () => {
-          crosshair.setAttribute("x1", px);
-          crosshair.setAttribute("x2", px);
-          crosshair.setAttribute("visibility", "visible");
-          title.textContent = text;
-        };
-        for (const event of ["pointerenter", "focus", "click"]) circle.addEventListener(event, indicate);
+        for (const event of ["focus", "click"]) circle.addEventListener(event, () => {
+          hoveredIndex = -1;
+          indicate(px, text);
+        });
         chart.append(circle);
       }
     }
   }
   chart.addEventListener("pointerleave", () => {
-    if (!chart.contains(document.activeElement)) crosshair.setAttribute("visibility", "hidden");
+    hoveredIndex = -1;
+    clearPointer();
   });
   chart.addEventListener("focusout", event => {
-    if (!chart.contains(event.relatedTarget)) crosshair.setAttribute("visibility", "hidden");
+    if (!chart.contains(event.relatedTarget) && hoveredIndex === -1) {
+      crosshair.setAttribute("visibility", "hidden");
+      title.textContent = hint;
+    }
   });
   const wrapper = el("div");
   const legend = el("div", null, "bi-legend muted");

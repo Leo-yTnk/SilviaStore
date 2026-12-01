@@ -1,3 +1,14 @@
+@property --silvia-select-reveal {
+  syntax: "<length-percentage>";
+  inherits: false;
+  initial-value: 100%;
+}
+
+@keyframes silvia-select-position {
+  from { --silvia-select-position-probe: 0; }
+  to { --silvia-select-position-probe: 1; }
+}
+
 select.silvia-select {
   min-block-size: 2.75rem;
   min-width: 0;
@@ -37,23 +48,48 @@ select.silvia-select:enabled { cursor: pointer; }
     border-radius: var(--radius-lg);
     box-shadow: var(--glass-shadow);
     font: inherit;
-    clip-path: inset(50% -2rem round var(--radius-lg));
-    pointer-events: none;
-    transition: clip-path var(--motion-duration-micro) var(--motion-ease-standard),
-      display var(--motion-duration-micro) allow-discrete,
-      overlay var(--motion-duration-micro) allow-discrete;
-  }
-  .silvia-select:open::picker(select) {
-    clip-path: inset(-2rem round var(--radius-lg));
-    pointer-events: auto;
-    transition-duration: var(--motion-duration-control);
-    transition-timing-function: var(--motion-ease-enter);
   }
 
-  @starting-style {
-    .silvia-select:open::picker(select) {
-      clip-path: inset(50% -2rem round var(--radius-lg));
+  @media (prefers-reduced-motion: no-preference) {
+    @supports (container-type: anchored) {
+      :root:not([data-motion-off]) .silvia-select::picker(select) {
+        container-type: anchored;
+        scrollbar-gutter: stable;
+        overflow: hidden;
+        clip-path: inset(-2rem -2rem var(--silvia-select-reveal) round var(--radius-lg));
+        pointer-events: none;
+        transition:
+          --silvia-select-reveal var(--motion-duration-micro) var(--motion-ease-standard),
+          display var(--motion-duration-micro) allow-discrete,
+          overlay var(--motion-duration-micro) allow-discrete;
+      }
+      :root:not([data-motion-off]) .silvia-select[data-picker-above]::picker(select) {
+        clip-path: inset(var(--silvia-select-reveal) -2rem -2rem round var(--radius-lg));
+      }
+      :root:not([data-motion-off]) .silvia-select:open {
+        animation: silvia-select-position 0s;
+      }
+      :root:not([data-motion-off]) .silvia-select:open::picker(select) {
+        --silvia-select-reveal: -2rem;
+        overflow: auto;
+        pointer-events: auto;
+        transition:
+          --silvia-select-reveal var(--motion-duration-control) var(--motion-ease-enter),
+          overflow 0s var(--motion-duration-control) allow-discrete;
+      }
+
+      @starting-style {
+        :root:not([data-motion-off]) .silvia-select:open::picker(select) {
+          --silvia-select-reveal: 100%;
+          overflow: hidden;
+        }
+      }
+
+      @container anchored(fallback: flip-block) {
+        .silvia-select option { --silvia-select-picker-above: 1; }
+      }
     }
+
   }
 
   .silvia-select option {
@@ -88,5 +124,4 @@ select.silvia-select:enabled { cursor: pointer; }
       backdrop-filter: var(--glass-blur);
     }
   }
-  :root[data-motion-off] .silvia-select::picker(select) { transition: none; }
 }
