@@ -42,10 +42,16 @@ try {
     document.querySelector(".nav-backdrop").click();
     check($("primary-nav").inert, "backdrop fecha menu");
   } else {
+      const anchors = [document.querySelector(".brand-mark"), $("nav-toggle").querySelector(".icon"),
+        document.querySelector(".nav-link > .icon")];
+      const starts = anchors.map(element => element.getBoundingClientRect().left);
+      const aligned = () => anchors.every((element, index) => element.getBoundingClientRect().left === starts[index]);
     $("nav-toggle").click();
-    check(document.querySelector(".app-shell").classList.contains("nav-compact"), "sidebar compacta");
+      check(document.querySelector(".app-shell").classList.contains("nav-compact") && aligned(), "sidebar compacta sem deslocar ícones");
+      await wait(100);
+      check(aligned(), "sidebar preserva alinhamento durante a transição");
     $("nav-toggle").click();
-    check(!document.querySelector(".app-shell").classList.contains("nav-compact"), "sidebar reverte");
+      check(!document.querySelector(".app-shell").classList.contains("nav-compact") && aligned(), "sidebar reverte com alinhamento");
   }
   await go("dados");
   check(!$("data-view").hidden && document.activeElement?.tagName === "H1", "rota e foco");
@@ -87,8 +93,11 @@ try {
     check(field.borderTopLeftRadius === "14px" && picker.borderTopLeftRadius === "18px" &&
       field.paddingInlineStart === "12px" && row.paddingInlineStart === "12px" && row.minBlockSize === "44px",
       "select harmoniza raios, alinhamento e alvos de toque");
-    check(parseFloat(picker.transitionDuration) === (reduced ? 0 : 0.12) && !picker.transitionProperty.includes("scale"),
-      "select fecha por opacidade e respeita a preferência de movimento");
+      check(field.alignItems === "center" && picker.justifySelf === "anchor-center" &&
+        picker.clipPath.startsWith("inset(50%"), "campo e menu centralizados, com estado recolhido");
+      check(parseFloat(picker.transitionDuration) === (reduced ? 0 : 0.12) &&
+        picker.transitionProperty.includes("clip-path") && !picker.transitionProperty.includes("opacity"),
+        "select expande geometricamente e respeita a preferência de movimento");
   }
   const option = [...pick.options].find(opt => opt.value === "today");
   if (option) {
@@ -149,9 +158,16 @@ try {
   check(!panel.open && panel.getBoundingClientRect().width === fullWidth && panel.getBoundingClientRect().height === closedHeight && !panel.classList.contains("motion-fold-running"),
     "recolhimento conclui sem alterar largura");
   if (reduced) check(panel.getAnimations().length === 0, "movimento reduzido sem animação de altura");
-  $("theme-toggle").click();
-  check(document.documentElement.dataset.theme === "light", "tema claro");
-  $("theme-toggle").click();
+    const priorTheme = document.documentElement.dataset.theme;
+    await go("configuracoes");
+    const themeToggle = $("theme-toggle");
+    check(!themeToggle.closest("[hidden]") && themeToggle.closest("#settings-view") && !$("primary-nav").contains(themeToggle),
+      "tema acessível em Configurações");
+    themeToggle.click();
+    check(document.documentElement.dataset.theme !== priorTheme &&
+      localStorage.getItem("silvia-theme") === document.documentElement.dataset.theme, "tema alterna e persiste");
+    themeToggle.click();
+    await go("inicio");
 
   const abortingFetch = (_url, { signal }) => new Promise((_resolve, reject) =>
     signal.addEventListener("abort", () => reject(new DOMException("Abort", "AbortError")), { once: true }));

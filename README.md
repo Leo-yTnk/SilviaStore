@@ -25,7 +25,7 @@ Os campos abaixo representam conceitos e podem ser mapeados para cabeçalhos dif
 
 | Perfil | Campos obrigatórios | Dados opcionais e uso |
 | --- | --- | --- |
-| Itens por cupom | Data, identificador do cupom, identificador da linha, quantidade, bruto da linha | PDV, hora, SKU, nome, categoria, status, operação, desconto ou líquido comercial, custo histórico total, despesas variáveis totais |
+| Vendas detalhadas | Data, identificador do cupom, identificador da linha, quantidade, bruto da linha | PDV, hora, SKU, nome, categoria, status, operação, desconto ou líquido comercial, custo histórico total, despesas variáveis totais |
 | Relatório da operadora | Meio de pagamento, bruto | Data da venda, código da transação, split, cupom, operadora, bandeira, parcela, taxa em reais, base sujeita a taxas, líquido e liberação |
 | Recebimentos confirmados | Data do depósito, meio, identificador do recebimento, valor | Operadora, para comparar previsões e depósitos do mesmo grupo |
 | Produtos | SKU, nome | Categoria |
@@ -41,10 +41,10 @@ A importação mantém somente os campos operacionais mapeados. Nomes de cliente
 
 ## Dashboard e critérios
 
-- O painel separa faturamento bruto e líquido comercial de valores da operadora. O líquido comercial desconta devoluções quando registradas. O ticket médio usa as vendas após descontos e cupons distintos. O IPC soma unidades de venda.
+- O painel separa faturamento bruto e líquido comercial de valores da operadora. O líquido comercial desconta devoluções quando registradas. O ticket médio divide o faturamento bruto pela quantidade de vendas válidas, contando uma venda por cupom distinto.
 - As taxas médias precisam da base sujeita a taxas. Previsão e confirmação são analisadas pelas datas de liberação e depósito, respectivamente. Diferenças só são mostradas quando os grupos por operadora ou meio coincidem. As anotações manuais em **Vendas**, os filtros por meio e as regras de taxa e prazo desse módulo continuam independentes e ficam na aba atual. O painel consolidado usa os CSVs confirmados.
 - O CMV usa o custo histórico total informado na linha. As devoluções revertem a receita e o custo histórico quando disponíveis. Para contribuição, informe todas as despesas variáveis atribuíveis, inclusive taxas se forem contabilizadas na margem. Custos ausentes continuam indisponíveis.
-- A comparação usa os registros importados de cada período, com diferenças absoluta e percentual. Dias sem registros ficam como lacunas na série. Os alertas aplicam limiares como queda de 10% na receita, queda de 5% no ticket ou IPC, aumento de 10% na taxa efetiva e participação de 35% de um produto.
+- A comparação usa os registros importados de cada período, com diferenças absoluta e percentual. Dias sem registros ficam como lacunas na série. Os alertas aplicam limiares como queda de 10% na receita, queda de 5% no ticket médio, aumento de 10% na taxa efetiva e participação de 35% de um produto.
 - As metas pertencem a um mês. O realizado no dashboard usa a interseção entre o filtro e o mês do último dia selecionado. O histórico usa o mês correspondente. A estimativa de fechamento usa os dias habituais informados no calendário e os dados desde o início do mês. Feriados e exceções de abertura não são calculados automaticamente.
 - A posição de estoque mostra a última informação importada até o fim do período. Para custo médio móvel futuro, cada entrada deverá vincular compra e movimentação. Calcule `(valor anterior + custo da entrada) / (quantidade anterior + quantidade da entrada)` com a entrada rastreada. Novos custos não devem reescrever o custo histórico das vendas.
 

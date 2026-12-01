@@ -9,8 +9,7 @@ export const metrics = {
   gross: ["Faturamento bruto", "money", "commercial", "Valores brutos dos itens válidos"],
   revenue: ["Faturamento líquido comercial", "money", "commercial", "Bruto, descontos ou líquido comercial, inclusive devoluções"],
   coupons: ["Cupons emitidos", "number", "commercial", "Identificadores de cupons válidos"],
-  ticket: ["Ticket médio", "money", "commercial", "Faturamento após descontos e cupons válidos"],
-  ipc: ["Itens por cupom", "decimal", "commercial", "Unidades vendidas e cupons válidos"],
+  ticket: ["Ticket médio", "money", "commercial", "Faturamento bruto dividido pela quantidade de vendas válidas"],
   units: ["Itens vendidos", "number", "productivity", "Quantidade por item de venda"],
   averageUnit: ["Preço médio por item", "money", "productivity", "Venda após descontos e unidades vendidas"],
   daily: ["Venda média diária", "money", "productivity", "Faturamento líquido e dias de operação decorridos"],
@@ -28,7 +27,7 @@ export const metrics = {
   lowStock: ["Produtos no estoque mínimo", "number", "productivity", "Saldo por SKU e estoques mínimos"]
 };
 
-export const goalKeys = ["revenue", "ticket", "ipc", "coupons", "contribution", "profit"];
+export const goalKeys = ["revenue", "ticket", "coupons", "contribution", "profit"];
 const minDay = calendarDay("1900-01-01");
 const maxDay = calendarDay("9999-12-31");
 const localDate = new Intl.DateTimeFormat("en-CA", {
@@ -113,7 +112,7 @@ function commercialMetrics(items, days = null) {
   const profit = revenue === null || cmv === null ? null : revenue - cmv;
   const contributionValue = profit === null || variable === null ? null : profit - variable;
   return { gross, revenue, coupons, units, discounts, cmv, profit, contributionValue,
-    ticket: ratio(afterDiscounts, coupons), ipc: ratio(units, coupons), averageUnit: ratio(afterDiscounts, units),
+    ticket: ratio(gross, coupons), averageUnit: ratio(afterDiscounts, units),
     daily: ratio(revenue, days), discountRate: ratio(discounts, gross), margin: ratio(profit, revenue),
     contribution: ratio(contributionValue, revenue) };
 }
@@ -195,7 +194,7 @@ export function breakdown(report) {
   const sales = report.items.filter(row => !row.isReturn);
   const coupons = [...groupBy(sales, row => row.coupon).values()].map(rows => ({
     day: rows[0].day, hour: rows.every(row => row.hour === rows[0].hour) ? rows[0].hour : null,
-    value: complete(rows, commercial), units: decimalSum(rows)
+    value: complete(rows, commercial)
   }));
   const catalog = new Map(report.products.map(row => [row.sku, row]));
   const productRows = report.items.filter(row => row.sku || row.product);
@@ -221,9 +220,7 @@ export function breakdown(report) {
     .map(([label, rows]) => ({ label, value: complete(rows, row => row.fee) }));
   return { products, categories, days, hours, heat, byMethod, byFee, labeled: productRows.length === report.items.length,
     couponValues: histogram(coupons.map(row => row.value), [2500, 5000, 10000, 20000],
-      (from, to) => to === undefined ? "R$ " + from / 100 + " ou mais" : "R$ " + (from ?? 0) / 100 + " a < " + to / 100),
-    couponUnits: histogram(coupons.map(row => row.units), [2, 3, 5, 10],
-      (from, to) => to === undefined ? from + " ou mais" : (from ?? 0) + " a < " + to)
+      (from, to) => to === undefined ? "R$ " + from / 100 + " ou mais" : "R$ " + (from ?? 0) / 100 + " a < " + to)
   };
 }
 

@@ -14,6 +14,7 @@
   applyTheme();
   document.addEventListener("DOMContentLoaded", () => {
     const toggle = document.getElementById("theme-toggle");
+    if (!toggle) return;
     toggle.setAttribute("aria-pressed", String(light));
     toggle.addEventListener("click", () => {
       light = !light;

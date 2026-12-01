@@ -34,8 +34,8 @@ test("cupons distintos, múltiplas linhas e pagamentos, devoluções e custos hi
   assert.equal(values.discounts, 100);
   assert.equal(values.revenue, 2000);
   assert.equal(values.coupons, 2);
-  assert.equal(values.ticket, 1315);
-  assert.equal(values.ipc, 3);
+  assert.equal(values.ticket, 1365);
+  assert.equal(trends(current, null, "ticket", "day")[0].current.value, 1365);
   assert.equal(values.units, 6);
   assert.equal(values.daily, 2000);
   assert.equal(values.cmv, 910);
@@ -59,12 +59,12 @@ test("ausência de valores, denominador zero e custos parciais permanecem indisp
   assert.equal(values.gross, 2730);
   assert.equal(values.cmv, null);
   assert.equal(values.profit, null);
-  assert.equal(values.ticket, null);
-  assert.equal(values.ipc, 3);
+  assert.equal(values.ticket, 1365);
   assert.equal(values.daily, null);
   const pay = records("payments", payments).map(row => ({ ...row, subject: 0 }));
   assert.equal(report({ ...data, payments: pay }, range).values.feeRate, null);
   assert.equal(report(data, range).values.coupons, null);
+  assert.equal(report(data, range).values.ticket, null);
   assert.equal(difference(100, 0).relative, null);
   assert.equal(report({ ...data, payments: [...pay, { ...pay[0], day: null }] }, range).values.paymentGross, null);
 });

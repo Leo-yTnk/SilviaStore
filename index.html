@@ -67,10 +67,6 @@
       <a class="nav-link" href="#configuracoes" data-route="configuracoes" title="Configurações" aria-label="Configurações"><svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg><span>Configurações</span></a>
       </div>
       </nav>
-      <button type="button" class="theme-toggle" id="theme-toggle" aria-pressed="false">
-        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"/></svg>
-        <span>Modo claro</span>
-      </button>
       <div class="account-tools">
         <button class="button" type="button" id="account-signout" hidden>Sair</button>
         <p class="muted" id="account-status" role="status"></p>
@@ -103,7 +99,7 @@
         <div id="bi-empty" class="panel empty-start" hidden><div>
           <span class="tile-icon empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-document"></use></svg></span>
           <h2>Comece com os relatórios da loja</h2>
-          <p class="muted subtitle">Importe itens por cupom para medir o desempenho comercial e relatórios da operadora para acompanhar os pagamentos.</p>
+          <p class="muted subtitle">Importe o relatório detalhado de vendas para medir o desempenho comercial e os relatórios da operadora para acompanhar os pagamentos.</p>
           <a href="#dados" class="button primary">Abrir Central de dados</a>
         </div></div>
         <div id="bi-report" class="bi-stack">
@@ -112,7 +108,7 @@
             <div class="spread"><div><h2 id="trend-title">Evolução das vendas</h2><p class="muted subtitle" id="bi-trend-caption"></p></div>
             <div class="bi-filters compact"><label>Indicador<select class="silvia-select" id="bi-trend-metric">
               <option value="gross">Faturamento bruto</option><option value="revenue">Faturamento líquido</option>
-              <option value="ticket">Ticket médio</option><option value="ipc">Itens por cupom</option>
+              <option value="ticket">Ticket médio</option>
               <option value="coupons">Cupons</option><option value="paymentGross">Bruto financeiro</option><option value="profit">Lucro bruto</option>
             </select></label><label>Agrupar por<select class="silvia-select" id="bi-granularity"><option value="auto">Automático</option><option value="day">Dia</option><option value="week">Semana</option><option value="month">Mês</option></select></label></div></div>
             <div id="bi-trend"></div>
@@ -180,6 +176,13 @@
       </section>
       <section class="view bi-view" id="settings-view" hidden aria-labelledby="settings-title">
         <header class="page-heading"><h1 id="settings-title" tabindex="-1">Configurações</h1></header>
+        <section class="panel bi-stack glass-panel" aria-labelledby="appearance-title">
+          <h2 id="appearance-title">Aparência</h2>
+          <button type="button" class="theme-toggle" id="theme-toggle" aria-pressed="false">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"/></svg>
+            <span>Modo claro</span>
+          </button>
+        </section>
         <section class="panel bi-stack"><h2>Dados neste navegador</h2><p class="muted" id="storage-mode"></p><button class="button" id="storage-toggle" type="button" hidden></button><p class="muted" id="storage-status" role="status"></p></section>
       </section>
       <section class="view bi-view" id="future-view" hidden aria-labelledby="future-title">

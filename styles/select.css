@@ -13,6 +13,7 @@ select.silvia-select:enabled { cursor: pointer; }
   select.silvia-select,
   .silvia-select::picker(select) { appearance: base-select; }
 
+  select.silvia-select { align-items: center; }
   .silvia-select::picker-icon {
     margin-inline-start: var(--space-2);
     color: var(--muted);
@@ -21,6 +22,9 @@ select.silvia-select:enabled { cursor: pointer; }
 
   .silvia-select::picker(select) {
     box-sizing: border-box;
+    position-area: block-end span-all;
+    justify-self: anchor-center;
+    position-try-fallbacks: flip-block;
     max-inline-size: calc(100vi - 2 * var(--space-2));
     max-block-size: min(18rem, 45dvh);
     margin-block: var(--space-1);
@@ -31,16 +35,16 @@ select.silvia-select:enabled { cursor: pointer; }
     color: var(--text);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-lg);
-    box-shadow: 0 8px 24px #0006;
+    box-shadow: var(--glass-shadow);
     font: inherit;
-    opacity: 0;
+    clip-path: inset(50% -2rem round var(--radius-lg));
     pointer-events: none;
-    transition: opacity var(--motion-duration-micro) ease-in,
+    transition: clip-path var(--motion-duration-micro) var(--motion-ease-standard),
       display var(--motion-duration-micro) allow-discrete,
       overlay var(--motion-duration-micro) allow-discrete;
   }
   .silvia-select:open::picker(select) {
-    opacity: 1;
+    clip-path: inset(-2rem round var(--radius-lg));
     pointer-events: auto;
     transition-duration: var(--motion-duration-control);
     transition-timing-function: var(--motion-ease-enter);
@@ -48,11 +52,12 @@ select.silvia-select:enabled { cursor: pointer; }
 
   @starting-style {
     .silvia-select:open::picker(select) {
-      opacity: 0;
+      clip-path: inset(50% -2rem round var(--radius-lg));
     }
   }
 
   .silvia-select option {
+    align-items: center;
     gap: var(--space-2);
     min-block-size: 2.75rem;
     padding: var(--space-2) var(--space-3);
@@ -77,10 +82,10 @@ select.silvia-select:enabled { cursor: pointer; }
     margin-inline-start: auto;
   }
 
-  @supports (backdrop-filter: blur(14px)) and (background: color-mix(in srgb, white 90%, transparent)) {
+  @supports (backdrop-filter: blur(1px)) and (background-color: color-mix(in srgb, white, transparent)) {
     .silvia-select::picker(select) {
-      background: color-mix(in srgb, var(--surface) 90%, transparent);
-      backdrop-filter: blur(14px);
+      background: var(--glass-fill);
+      backdrop-filter: var(--glass-blur);
     }
   }
   :root[data-motion-off] .silvia-select::picker(select) { transition: none; }

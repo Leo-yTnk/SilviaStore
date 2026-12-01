@@ -36,15 +36,17 @@ Os cenários de navegador usam arquivo em memória e uma resposta de hashing det
 
 ## Select personalizado
 
-A classe `silvia-select` aplica o componente aos elementos `<select>` de seleção única. O navegador continua responsável pelo valor, pelo teclado e pelos eventos do campo. Nos navegadores com suporte à personalização, o menu usa separadores, sombra, desfoque estático e uma transição apenas de opacidade. A entrada usa o token de controles (180 ms) e a saída usa o token micro (120 ms). O campo e as opções têm 44 px de altura mínima, com alinhamento pelos tokens de espaço e cantos proporcionais aos da superfície. O campo funciona com o menu nativo onde a personalização não está disponível.
+A classe `silvia-select` aplica o componente aos elementos `<select>` de seleção única. O navegador continua responsável pelo valor, pelo teclado e pelos eventos do campo. O menu personalizado se alinha ao centro do campo e se revela por expansão vertical de uma máscara, com sombra, separadores e desfoque estático. A entrada usa o token de controles (180 ms) e a saída usa o token micro (120 ms). O campo e as opções têm 44 px de altura mínima e conteúdo centralizado verticalmente. O campo funciona com o menu nativo onde a personalização não está disponível.
 
 No Motion Lab, use o campo **Animação** para experimentar o menu. As opções **Movimento reduzido** e **Tema claro** também afetam essa demonstração.
 
-Chrome e Edge passaram nas verificações automatizadas de estilo do menu, preferência de movimento e preservação do rótulo e das opções nos selects de mapeamento gerados por uma importação. Após a revisão de motion e espaçamento, a suíte registrou 25 verificações em desktop e tablet e 26 em viewport estreito, com e sem movimento reduzido. O teste do Worker confirmou a entrega da folha de estilo na sessão autenticada simulada.
+Chrome e Edge passaram em 28 verificações por configuração: desktop, tablet e viewport estreito com movimento padrão e reduzido. A suíte verificou as propriedades de alinhamento e expansão, os seletores de mapeamento gerados pela importação e a mudança imediata com movimento reduzido. O teste do Worker confirmou a entrega da folha de estilo na sessão autenticada simulada.
 
-No Chrome headless, o filtro de comparação foi exercitado com mouse e teclado em 1366 px no tema escuro e em 360 px no tema claro com movimento reduzido. Os dois cenários confirmaram seleção com seta e Enter, fechamento com Escape e por clique externo, retorno de foco e cinco reaberturas seguidas. Safari, Firefox, toque em aparelho e leitores de tela seguem pendentes para esse componente.
+No Chrome headless, a verificação com mouse e teclado em 1280 px confirmou as coordenadas centrais do menu em relação ao campo, a seleção por seta e Enter, o fechamento por Escape e clique externo, o retorno do foco e cinco reaberturas consecutivas. Safari, Firefox, toque em aparelho e leitores de tela seguem pendentes para esse componente.
 
-A revisão também confirmou no Chrome que a troca de tela fecha o menu, preserva o valor selecionado e move o foco ao título da tela de destino. A ativação do movimento reduzido durante a sessão remove a transição imediatamente.
+## Sidebar e aparência
+
+Chrome e Edge verificaram a mesma posição horizontal da marca, do ícone do botão de menu e do primeiro ícone de navegação ao recolher, durante a transição e ao reverter a sidebar no desktop e no tablet. A suíte também abriu Configurações, alternou o tema e conferiu a preferência armazenada. A sidebar de desktop, o menu móvel, os filtros e a seção Aparência compartilham os tokens de vidro. Os cartões de indicadores usam a cor translúcida com um realce discreto de borda.
 
 ## Evidências
 

@@ -38,7 +38,7 @@ export const fieldNames = {
 };
 
 export const profiles = {
-  items: { label: "Vendas · itens por cupom", required: ["date", "coupon", "line", "quantity", "gross"],
+  items: { label: "Vendas · relatório detalhado", required: ["date", "coupon", "line", "quantity", "gross"],
     optional: ["terminal", "time", "status", "canceled", "operation", "sku", "product", "category", "discount", "commercial", "cost", "variable"] },
   payments: { label: "Vendas · relatório da operadora", required: ["method", "gross"],
     optional: ["date", "coupon", "terminal", "transaction", "split", "status", "canceled", "operator", "fee", "subject", "net", "release", "brand", "installment"] },

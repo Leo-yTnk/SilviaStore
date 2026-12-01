@@ -102,7 +102,7 @@ body, .sidebar, .panel, .bi-kpi {
     transition: opacity var(--motion-duration-fast);
   }
   .nav-backdrop.visible { pointer-events: auto; opacity: 1; }
-  .sidebar > :is(.brand, #nav-toggle, #theme-toggle) { position: relative; z-index: 3; }
+  .sidebar > :is(.brand, #nav-toggle) { position: relative; z-index: 3; }
 }
 .nav-indicator {
   position: absolute;

@@ -64,7 +64,6 @@ function showCommercial(views, keys) {
   const dimensions = el("details", null, "panel bi-wide bi-fold");
   const charts = el("div", null, "bi-grid");
   charts.append(panel("Cupons por faixa de valor", bars(views.couponValues, "number", unavailable)),
-    panel("Itens por cupom · distribuição", bars(views.couponUnits, "number", unavailable)),
     panel("Cupons por dia da semana", bars(views.days, "number", unavailable)),
     panel("Vendas por horário", rank(views.hours.filter(row => row.value > 0), "value", "number", false, 24)),
     panel("Movimento por dia e horário", movement, true));
@@ -129,7 +128,6 @@ function showAlerts(views, paymentDays, goal) {
   const captures = [
     ["revenue", -.10, "Queda no faturamento", "Compare estoque, volume de cupons e produtos que perderam vendas."],
     ["ticket", -.05, "Ticket médio menor", "Confira a combinação de itens, faixas de preço e descontos."],
-    ["ipc", -.05, "Menos unidades por cupom", "Teste ofertas complementares e acompanhe a adesão."],
     ["feeRate", .10, "Taxa média maior", "Compare a composição dos meios e as taxas contratadas."]
   ];
   for (const [key, threshold, title, action] of captures) {
@@ -206,7 +204,7 @@ function refresh() {
   previous = comparison ? report(data, comparison, elapsedDays(comparison)) : null;
   const trendMetric = $("bi-trend-metric");
   if (!trendManuallyChosen) trendMetric.value = current.values.gross === null && current.values.paymentGross !== null ? "paymentGross" : "gross";
-  const primary = ["gross", "revenue", "coupons", "ticket", "ipc"];
+  const primary = ["gross", "revenue", "coupons", "ticket"];
   if (!current.items.length && current.values.paymentGross !== null) primary[0] = "paymentGross";
   updateKpis($("bi-kpis"), primary, current.values, previous?.values);
   renderTrend();
