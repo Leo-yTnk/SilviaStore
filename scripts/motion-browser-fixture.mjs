@@ -79,10 +79,16 @@ try {
   const pick = $("bi-period");
   if (CSS.supports("appearance", "base-select") && CSS.supports("selector(::picker(select))")) {
     const picker = getComputedStyle(pick, "::picker(select)");
-    const separator = getComputedStyle(pick.options[1]).borderBlockStartWidth;
-    check(getComputedStyle(pick).appearance === "base-select" && picker.boxShadow !== "none" && separator === "1px",
+    const field = getComputedStyle(pick);
+    const row = getComputedStyle(pick.options[1]);
+    check(field.appearance === "base-select" && picker.boxShadow !== "none" &&
+      row.backgroundImage.startsWith("linear-gradient") && row.backgroundSize.endsWith("1px"),
       "select aplica sombra e separadores às opções");
-    check(parseFloat(picker.transitionDuration) === (reduced ? 0 : 0.18), "select respeita a preferência de movimento");
+    check(field.borderTopLeftRadius === "14px" && picker.borderTopLeftRadius === "18px" &&
+      field.paddingInlineStart === "12px" && row.paddingInlineStart === "12px" && row.minBlockSize === "44px",
+      "select harmoniza raios, alinhamento e alvos de toque");
+    check(parseFloat(picker.transitionDuration) === (reduced ? 0 : 0.12) && !picker.transitionProperty.includes("scale"),
+      "select fecha por opacidade e respeita a preferência de movimento");
   }
   const option = [...pick.options].find(opt => opt.value === "today");
   if (option) {

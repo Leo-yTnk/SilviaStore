@@ -72,6 +72,16 @@ installFolds();
     const changed = currentView !== view;
     const changedRoute = currentRoute !== route;
     const initial = currentRoute === undefined;
+    if (changed && currentView && CSS.supports("appearance", "base-select") && CSS.supports("selector(:open)")) {
+      const picker = currentView.querySelector("select.silvia-select:open");
+      if (picker) {
+        // Switching briefly to list mode closes the native picker before the view is hidden.
+        const size = picker.getAttribute("size");
+        picker.size = 2;
+        if (size === null) picker.removeAttribute("size");
+        else picker.setAttribute("size", size);
+      }
+    }
     currentRoute = route;
     currentView = view;
     for (const candidate of views) candidate.hidden = candidate !== view;

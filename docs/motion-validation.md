@@ -36,13 +36,15 @@ Os cenários de navegador usam arquivo em memória e uma resposta de hashing det
 
 ## Select personalizado
 
-A classe `silvia-select` aplica o componente aos elementos `<select>` de seleção única. O navegador continua responsável pelo valor, pelo teclado e pelos eventos do campo. Nos navegadores com suporte à personalização, o menu usa separadores, sombra, desfoque estático e uma transição de opacidade e escala com o token de controles. O campo funciona com o menu nativo onde a personalização não está disponível.
+A classe `silvia-select` aplica o componente aos elementos `<select>` de seleção única. O navegador continua responsável pelo valor, pelo teclado e pelos eventos do campo. Nos navegadores com suporte à personalização, o menu usa separadores, sombra, desfoque estático e uma transição apenas de opacidade. A entrada usa o token de controles (180 ms) e a saída usa o token micro (120 ms). O campo e as opções têm 44 px de altura mínima, com alinhamento pelos tokens de espaço e cantos proporcionais aos da superfície. O campo funciona com o menu nativo onde a personalização não está disponível.
 
 No Motion Lab, use o campo **Animação** para experimentar o menu. As opções **Movimento reduzido** e **Tema claro** também afetam essa demonstração.
 
-Chrome e Edge passaram nas verificações automatizadas de estilo do menu, preferência de movimento e preservação do rótulo e das opções nos selects de mapeamento gerados por uma importação. A suíte registrou 24 verificações em desktop e tablet e 25 em viewport estreito, com e sem movimento reduzido. O teste do Worker confirmou a entrega da folha de estilo na sessão autenticada simulada.
+Chrome e Edge passaram nas verificações automatizadas de estilo do menu, preferência de movimento e preservação do rótulo e das opções nos selects de mapeamento gerados por uma importação. Após a revisão de motion e espaçamento, a suíte registrou 25 verificações em desktop e tablet e 26 em viewport estreito, com e sem movimento reduzido. O teste do Worker confirmou a entrega da folha de estilo na sessão autenticada simulada.
 
 No Chrome headless, o filtro de comparação foi exercitado com mouse e teclado em 1366 px no tema escuro e em 360 px no tema claro com movimento reduzido. Os dois cenários confirmaram seleção com seta e Enter, fechamento com Escape e por clique externo, retorno de foco e cinco reaberturas seguidas. Safari, Firefox, toque em aparelho e leitores de tela seguem pendentes para esse componente.
+
+A revisão também confirmou no Chrome que a troca de tela fecha o menu, preserva o valor selecionado e move o foco ao título da tela de destino. A ativação do movimento reduzido durante a sessão remove a transição imediatamente.
 
 ## Evidências
 

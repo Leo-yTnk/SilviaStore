@@ -1,11 +1,11 @@
 select.silvia-select {
-  min-height: 2.4rem;
+  min-block-size: 2.75rem;
   min-width: 0;
   max-width: 100%;
-  padding: .35rem .55rem;
+  padding: var(--space-2) var(--space-3);
   background: var(--canvas);
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
 }
 select.silvia-select:enabled { cursor: pointer; }
 
@@ -13,7 +13,10 @@ select.silvia-select:enabled { cursor: pointer; }
   select.silvia-select,
   .silvia-select::picker(select) { appearance: base-select; }
 
-  .silvia-select::picker-icon { color: var(--muted); }
+  .silvia-select::picker-icon {
+    margin-inline-start: var(--space-2);
+    color: var(--muted);
+  }
   .silvia-select:open { border-color: var(--accent); }
 
   .silvia-select::picker(select) {
@@ -27,44 +30,46 @@ select.silvia-select:enabled { cursor: pointer; }
     background: var(--surface);
     color: var(--text);
     border: 1px solid var(--border-strong);
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-lg);
     box-shadow: 0 8px 24px #0006;
     font: inherit;
     opacity: 0;
-    scale: var(--motion-modal-scale);
     pointer-events: none;
-    transition: opacity var(--motion-duration-control) var(--motion-ease-standard),
-      scale var(--motion-duration-control) var(--motion-ease-standard),
-      display var(--motion-duration-control) allow-discrete,
-      overlay var(--motion-duration-control) allow-discrete;
+    transition: opacity var(--motion-duration-micro) ease-in,
+      display var(--motion-duration-micro) allow-discrete,
+      overlay var(--motion-duration-micro) allow-discrete;
   }
   .silvia-select:open::picker(select) {
     opacity: 1;
-    scale: 1;
     pointer-events: auto;
+    transition-duration: var(--motion-duration-control);
+    transition-timing-function: var(--motion-ease-enter);
   }
 
   @starting-style {
     .silvia-select:open::picker(select) {
       opacity: 0;
-      scale: var(--motion-modal-scale);
     }
   }
 
   .silvia-select option {
     gap: var(--space-2);
-    min-block-size: 2.65rem;
+    min-block-size: 2.75rem;
     padding: var(--space-2) var(--space-3);
+    border-radius: calc(var(--radius-lg) - var(--space-1) - 1px);
     white-space: normal;
     overflow-wrap: anywhere;
   }
-  .silvia-select option + option { border-block-start: 1px solid var(--border); }
+  .silvia-select option + option {
+    background: linear-gradient(var(--border), var(--border)) top center /
+      calc(100% - 2 * var(--space-3)) 1px no-repeat;
+  }
   .silvia-select option:checked {
     color: var(--nav-active-text);
-    background: var(--nav-active);
+    background-color: var(--nav-active);
     font-weight: 600;
   }
-  .silvia-select option:enabled:is(:hover, :focus-visible) { background: var(--surface-hover); }
+  .silvia-select option:enabled:is(:hover, :focus-visible) { background-color: var(--surface-hover); }
   .silvia-select option:focus-visible { outline-offset: -2px; }
   .silvia-select option:disabled { color: var(--muted); }
   .silvia-select option::checkmark {

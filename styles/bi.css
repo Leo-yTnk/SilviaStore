@@ -31,7 +31,8 @@
 .bi-filters p { flex-basis: 100%; }
 .bi-filters .muted { margin-top: .25rem; }
 .bi-view label:not(.file-button) { display: grid; gap: .28rem; color: var(--muted); font-size: .78rem; font-weight: 630; min-width: 0; }
-.bi-view input:not([type=checkbox]), .bi-view select { min-height: 2.65rem; max-width: 100%; min-width: 0; font-size: .875rem; }
+.bi-view input:not([type=checkbox]), .bi-view select { max-width: 100%; min-width: 0; font-size: .875rem; }
+.bi-view input:not([type=checkbox]) { min-height: 2.75rem; }
 .bi-view #bi-report { margin-top: 1.25rem; gap: 1.25rem; }
 .bi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; margin-top: .75rem; }
 .bi-wide { grid-column: 1 / -1; }
