@@ -2,7 +2,7 @@
 Dependencias: openpyxl 2.5.14, jdcal 1.4.1, et_xmlfile 1.0.1,
 pywinauto 0.6.8, six 1.12.0, comtypes 1.1.7 e pywin32 221 (32 bits).
 Execute com C:\\Python34\\python.exe cadastro_mobility_v4_1.py
-O operador deve conferir e confirmar manualmente cada produto no Mobility.
+Modo manual por padrão. O modo automático requer autorização para o lote.
 Calibre o perfil local antes de iniciar. Teste em ambiente seguro.
 """
 
@@ -13,10 +13,12 @@ import re
 import sys
 import traceback
 import tempfile
+import time
 import uuid
 from decimal import Decimal
 from pathlib import Path
 from collections import OrderedDict
+from threading import Event, Thread
 
 try:
     from openpyxl import Workbook, load_workbook
@@ -78,6 +80,9 @@ def product(values):
     item = OrderedDict(zip(FIELDS, values))
     for field in ('descricao', 'grupo', 'ncm', 'codigo_barras'):
         value = item[field]
+        if field == 'grupo' and type(value) in (int, float):
+            if 0 <= value <= 999999999999999 and int(value) == value:
+                value = str(int(value))
         if value is not None and not isinstance(value, str):
             raise ValueError('{}: cole como texto'.format(field))
         item[field] = ' '.join((value or '').split()).upper()
@@ -162,11 +167,10 @@ def review_text(item, result):
     return '\n'.join(lines)
 
 
-def review_instructions(result):
-    after_click = ('Deixe a mensagem de sucesso aberta para o utilitário conferir.'
-                   if result['verificacao'] == 'mobility' else
-                   'Confira se o Mobility gravou a linha e dispense a mensagem, se aparecer.')
-    return 'TESTE: confira codigo, estoque e precos no Mobility. Para nao gravar, use Interromper lote e depois Cancelar no Mobility. Se quiser gravar, clique em Confirmar manualmente. {}'.format(after_click)
+def review_instructions():
+    return ('Confira os valores no Mobility. Para gravar, clique em Confirmar no ERP, '
+            'verifique a gravação e dispense a mensagem, se houver. Para desistir, '
+            'use Parar lote e confira a edição aberta no Mobility.')
 
 
 def prior_logs(excel):
@@ -181,7 +185,21 @@ def unique_log_path(excel):
     return excel.with_name('{}.mobility.{}-{}.jsonl'.format(excel.stem, stamp, uuid.uuid4().hex[:8]))
 
 
-def run_batch(excel, batch, profile_path, review, report, notify=None, allow_existing_log=False):
+class BatchStopped(Exception):
+    pass
+
+
+class ConfirmationPending(Exception):
+    pass
+
+
+def run_batch(excel, batch, profile_path, review, report, notify=None,
+              allow_existing_log=False, automatic=False, stop_event=None):
+    def check_stop():
+        if stop_event is not None and stop_event.is_set():
+            raise BatchStopped('Parada solicitada. Confira a edição atual no Mobility.')
+
+    check_stop()
     log = excel.with_suffix('.mobility.jsonl')
     if prior_logs(excel):
         if not allow_existing_log:
@@ -194,39 +212,74 @@ def run_batch(excel, batch, profile_path, review, report, notify=None, allow_exi
             profile = Profile(json.load(source))
     if profile.pilot and len(batch) != 1:
         raise ValueError('Primeiro teste: use um Excel com exatamente um produto.')
+    profile.check_stop = check_stop
     app = connect(profile.executable)
+    check_stop()
     profile.check_start(app)
     confirmed = 0
     with log.open('x', encoding='utf-8') as journal:
         if notify is not None:
             notify('report', None, str(log))
         for line, item in batch:
+            if stop_event is not None and stop_event.is_set():
+                return confirmed, log, False
+
             def stage(message):
                 report(line, message)
+
+            def before_confirm():
+                record(journal, line, item, 'confirmacao_automatica_iniciada')
 
             record(journal, line, item, 'em_andamento')
             if notify is not None:
                 notify('line_start', line, 'Linha iniciada')
+            confirmation_pending = False
             try:
-                result = profile.save(app, item, review, stage)
-            except Exception as error:
-                record(journal, line, item, 'interrompido', motivo=str(error))
-                save_error(traceback.format_exc())
-                stage('Falha: {}'.format(error))
+                form, result = profile.prepare(app, item, stage)
+                if automatic:
+                    stage('Gravando e conferindo no Mobility')
+                    check_stop()
+                    profile.confirm(app, form, item['codigo_barras'], before_confirm)
+                    confirmation_pending = True
+                    profile.verify_saved(app, item, result)
+                    result['verificacao'] = 'releitura'
+                else:
+                    stage('Aguardando revisão manual no Mobility')
+                    check_stop()
+                    if not review(item, result):
+                        raise BatchStopped('Revisão interrompida. Confira a edição no Mobility.')
+                    confirmation_pending = True
+                    profile.check_start(app)
+            except (BatchStopped, ConfirmationPending) as error:
+                if confirmation_pending or isinstance(error, ConfirmationPending):
+                    status, event = 'gravacao_a_conferir', 'line_uncertain'
+                    message = 'Gravação a conferir antes de repetir. {}'.format(error)
+                else:
+                    status, event = 'interrompido_pelo_operador', 'line_review_stop'
+                    message = str(error)
+                record(journal, line, item, status, motivo=str(error))
                 if notify is not None:
-                    notify('line_failure', line, str(error))
+                    notify(event, line, message)
+                else:
+                    stage(message)
                 return confirmed, log, False
-            if result is None:
-                record(journal, line, item, 'revisao_recusada')
-                stage('Interrompido na revisão')
+            except Exception as error:
+                status = 'gravacao_a_conferir' if confirmation_pending else 'interrompido'
+                record(journal, line, item, status, motivo=str(error))
+                save_error(traceback.format_exc())
+                message = ('Confira a gravação no Mobility antes de repetir. ' if confirmation_pending else '') + str(error)
                 if notify is not None:
-                    notify('line_review_stop', line, 'Interrompido na revisão')
+                    notify('line_uncertain' if confirmation_pending else 'line_failure', line, message)
+                else:
+                    stage('Falha: ' + message)
                 return confirmed, log, False
             record(journal, line, item, 'confirmado', **result)
             confirmed += 1
-            stage('Confirmado pelo operador' if result['verificacao'] == 'operador' else 'Confirmado no Mobility')
+            message = 'Conferido no Mobility' if automatic else 'Confirmado pelo operador'
             if notify is not None:
-                notify('line_success', line, result['tipo'])
+                notify('line_success', line, message)
+            else:
+                stage(message)
     return confirmed, log, True
 
 
@@ -271,7 +324,7 @@ def cli():
 
         def review(item, result):
             print(review_text(item, result))
-            print(review_instructions(result))
+            print(review_instructions())
             return input('Depois, digite GRAVADO para continuar o lote: ').strip() == 'GRAVADO'
 
         count, log, completed = run_batch(args.excel, batch, args.perfil, review,
@@ -279,9 +332,6 @@ def cli():
         print('{} produto(s) confirmado(s). Relatório: {}'.format(count, log.resolve()))
         if not completed:
             sys.exit(1)
-
-
-import time
 
 
 MOBILITY_FIELDS = ('busca', 'codigo_atual', 'descricao', 'descricao_resumida', 'estoque', 'grupo', 'compra', 'venda', 'ncm')
@@ -367,6 +417,7 @@ class Profile:
         if '{codigo}' not in self.new_text:
             raise ValueError('Use o perfil calibrado com o marcador {codigo}.')
         self.pilot = config.get('teste_unitario', True)
+        self.check_stop = lambda: None
         self.allow_new = config.get('permitir_novos', False)
 
     @staticmethod
@@ -389,6 +440,8 @@ class Profile:
         listing = self.window(app, 'lista')
         listing.wait('ready', timeout=5)
         self.field(listing, 'busca')
+        if self.dialogs(app) or not listing.is_enabled():
+            raise ValueError('A busca de produtos está bloqueada por uma janela do Mobility.')
         return listing
 
     @staticmethod
@@ -402,6 +455,7 @@ class Profile:
         deadline = time.monotonic() + timeout
         last = 'nenhum controle da classe esperada'
         while True:
+            self.check_stop()
             try:
                 parent = window.wrapper_object()
                 root = parent.rectangle()
@@ -438,6 +492,7 @@ class Profile:
 
     def focus(self, window, name):
         c = self.field(window, name)
+        self.check_stop()
         c.set_focus()
         time.sleep(0.15)
         if not c.has_keyboard_focus():
@@ -446,11 +501,20 @@ class Profile:
 
     @staticmethod
     def matches(name, observed, value):
-        return number(observed) == number(value) if name in ('estoque','compra','venda') else observed == value
+        if name in ('estoque', 'compra', 'venda'):
+            return number(observed) == number(value)
+        if name == 'grupo':
+            return (re.fullmatch(r'[0-9]+', observed) is not None
+                    and int(observed) == int(value))
+        return observed == value
 
     def verify(self, window, name, value):
         observed = self.field(window, name, ready=False).window_text().strip()
         if not self.matches(name, observed, value):
+            if name == 'grupo':
+                raise ValueError('Grupo recusado pelo Mobility. Código enviado: {!r}. '
+                                 'Código lido: {!r}. Confira o código cadastrado no ERP '
+                                 'e não confirme a edição.'.format(value, observed))
             raise ValueError('Valor divergente no campo {}. Nao confirme.'.format(name))
         return observed
 
@@ -459,19 +523,24 @@ class Profile:
         c = self.focus(window, name)
         # Escape metacharacters in the keyboard grammar; no Enter is sent here.
         literal = ''.join('{' + ch + '}' if ch in '+^%~(){}' else ch for ch in value)
-        send_keys('^a', pause=0.05)
+        self.check_stop()
+        # The group edit can ignore Ctrl+A in Delphi.
+        send_keys('{HOME}+{END}' if name == 'grupo' else '^a', pause=0.05)
         if not c.has_keyboard_focus():
             raise ValueError('Foco perdido em {}.'.format(name))
-        send_keys(literal, with_spaces=True, pause=0.02)
+        self.check_stop()
+        send_keys(literal, with_spaces=True, pause=0.02, vk_packet=name != 'grupo')
         return self.verify(window, name, value)
 
     def tab(self, form, name):
         from pywinauto import mouse
+        self.check_stop()
         tab = form.child_window(class_name='TAdvTabSheet', title_re='(?i)^ca&?dastro$' if name=='cadastro' else '(?i)^cus&?tos$')
         if tab.exists(timeout=0) and tab.is_visible():
             return
         panel = self.locate_control(form, 'painel de abas', {'class_name':'TAdvPageControl'}, [3,154,768,540])
         r = panel.rectangle()
+        self.check_stop()
         form.wrapper_object().set_focus()
         # Header points derived from the observed layout, checked against the visible tab after click.
         import ctypes
@@ -485,12 +554,14 @@ class Profile:
         hit = user.WindowFromPoint(wintypes.POINT(x,y))
         if not hit or (hit != panel.handle and not user.IsChild(panel.handle, hit)):
             raise ValueError('A aba esta coberta por outra janela. Nao foi efetuado clique.')
+        self.check_stop()
         mouse.click(coords=(x,y))
         tab.wait('visible', timeout=4)
 
     def lookup_result(self, app, code):
         deadline = time.monotonic()+6
         while time.monotonic()<deadline:
+            self.check_stop()
             dialogs = self.dialogs(app)
             if dialogs:
                 if len(dialogs)!=1:
@@ -508,15 +579,20 @@ class Profile:
             time.sleep(0.15)
         raise ValueError('Resultado da busca nao reconhecido.')
 
-    def save(self, app, item, review, stage):
+    def search(self, app, code):
         from pywinauto.keyboard import send_keys
-        stage('Buscando codigo de barras')
+        self.check_stop()
         listing = self.check_start(app)
-        self.write(listing,'busca',item['codigo_barras'])
-        if not self.field(listing,'busca').has_keyboard_focus():
-            raise ValueError('Foco perdido antes da pesquisa.')
-        send_keys('{ENTER}',pause=0.12)
-        dialog = self.lookup_result(app,item['codigo_barras'])
+        self.write(listing, 'busca', code)
+        if not self.field(listing, 'busca').has_keyboard_focus() or self.dialogs(app):
+            raise ValueError('Foco perdido ou diálogo aberto antes da pesquisa.')
+        self.check_stop()
+        send_keys('{ENTER}', pause=0.12)
+        return self.lookup_result(app, code)
+
+    def prepare(self, app, item, stage):
+        stage('Buscando código de barras')
+        dialog = self.search(app, item['codigo_barras'])
         is_new = dialog is not None
         if is_new:
             if not self.allow_new:
@@ -524,9 +600,13 @@ class Profile:
             missing = [k for k in ('descricao','grupo','ncm') if not item[k]]
             if missing:
                 raise ValueError('Produto novo. Complete: '+', '.join(missing))
+            if not re.fullmatch(r'[0-9]+', item['grupo']):
+                raise ValueError('Grupo (novo): informe o código numérico do grupo no Mobility '
+                                 'na coluna D. O nome do grupo não identifica o campo Código.')
             candidates = [c for c in dialog.descendants() if c.class_name()=='Button' and c.control_id()==6 and c.window_text()=='&Sim' and c.is_visible() and c.is_enabled()]
             if len(candidates)!=1:
                 raise ValueError('Botao Sim nao identificado com seguranca.')
+            self.check_stop()
             candidates[0].click()
         form = self.window(app,'formulario')
         form.wait('ready',timeout=5)
@@ -544,7 +624,16 @@ class Profile:
         stage('Preenchendo estoque e custos')
         self.write(form,'estoque',stock)
         if is_new:
-            self.write(form,'grupo',item['grupo'])
+            stage('Validando código do grupo')
+            self.write(form, 'grupo', item['grupo'])
+            try:
+                self.focus(form, 'descricao_resumida')
+            except Exception:
+                if self.dialogs(app):
+                    raise ValueError('O Mobility abriu um diálogo ao validar o grupo. '
+                                     'Confira o código do grupo e não confirme.')
+                raise
+            self.verify(form, 'grupo', item['grupo'])
         self.tab(form,'custos')
         if self.dialogs(app):
             raise ValueError('Dialogo inesperado ao abrir Custos. Nao confirme.')
@@ -571,12 +660,64 @@ class Profile:
             raise ValueError('Dialogo inesperado antes da revisao. Nao confirme.')
         result = {'tipo':'novo' if is_new else 'existente','descricao_etiqueta':description,
                   'estoque_anterior':None if is_new else current,'estoque_enviado':stock,'verificacao':'operador'}
-        stage('Aguardando revisao manual no Mobility')
-        if not review(item,result):
-            return None
-        # Require the operator to have left edit mode before recording confirmation.
-        self.check_start(app)
-        return result
+        return form, result
+
+    def click_form_button(self, app, form, title, code, before_click=None):
+        self.check_stop()
+        parent = form.wrapper_object()
+        if not parent.is_visible() or not parent.is_enabled() or self.dialogs(app):
+            raise ValueError('Formulário indisponível ou diálogo aberto no Mobility.')
+        buttons = [control for control in parent.descendants()
+                   if control.class_name() == 'TAdvGlowButton'
+                   and control.window_text().replace('&', '').strip().lower() == title.lower()
+                   and control.is_visible() and control.is_enabled()]
+        if len(buttons) != 1:
+            raise ValueError('Botão {} não identificado com segurança no Mobility.'.format(title))
+        control = buttons[0]
+        rect = control.client_rect()
+        if rect.width() <= 0 or rect.height() <= 0:
+            raise ValueError('Área inválida para o botão {}.'.format(title))
+        self.check_stop()
+        if before_click is not None:
+            before_click()
+        try:
+            self.check_stop()
+            if (form.wrapper_object().handle != parent.handle or self.dialogs(app)
+                    or not parent.is_enabled() or not control.is_enabled() or not control.is_visible()):
+                raise ValueError('O formulário mudou antes de acionar {}.'.format(title))
+            self.verify(form, 'codigo_atual', code)
+            self.check_stop()
+            control.click(coords=(rect.width() // 2, rect.height() // 2))
+            self.check_start(app)
+        except Exception as error:
+            if before_click is not None:
+                raise ConfirmationPending(str(error)) from error
+            raise
+
+    def confirm(self, app, form, code, before_confirm):
+        self.tab(form, 'cadastro')
+        self.verify(form, 'codigo_atual', code)
+        self.click_form_button(app, form, 'Confirmar', code, before_confirm)
+
+    def verify_saved(self, app, item, result):
+        if self.search(app, item['codigo_barras']) is not None:
+            raise ValueError('Produto não encontrado na conferência após a gravação.')
+        form = self.window(app, 'formulario')
+        form.wait('ready', timeout=5)
+        self.tab(form, 'cadastro')
+        self.verify(form, 'codigo_atual', item['codigo_barras'])
+        self.verify(form, 'estoque', result['estoque_enviado'])
+        is_new = result['tipo'] == 'novo'
+        if is_new:
+            self.verify(form, 'descricao', item['descricao'])
+            self.verify(form, 'grupo', item['grupo'])
+        self.tab(form, 'custos')
+        self.verify(form, 'compra', item['compra'])
+        self.verify(form, 'venda', item['venda'])
+        if is_new:
+            self.verify(form, 'ncm', item['ncm'])
+        self.tab(form, 'cadastro')
+        self.click_form_button(app, form, 'Cancelar', item['codigo_barras'])
 
 
 PROFILE_EXAMPLE = r'''{
@@ -703,18 +844,89 @@ def write_profile(path):
 
 
 from queue import Empty, Queue
-from threading import Thread
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, font, messagebox, ttk
 
 
 
 # Colors from SilviaStore styles/system.css (light theme).
 C = {'bg':'#f4f5fa','nav':'#fbfcff','surface':'#ffffff','raised':'#eef1f8',
-     'border':'#dce0ec','text':'#191f35','muted':'#505a73','accent':'#364bb2',
+     'border':'#dce0ec','strong':'#a0aac3','text':'#191f35','muted':'#505a73',
+     'accent':'#364bb2','accent_hover':'#283c9b','accent_ink':'#ffffff',
+     'hover':'#e4e8f4','selected':'#e5eaff','selected_ink':'#253979',
+     'mark':'#39458d','mark_ink':'#e4e9ff','metric_border':'#bbc7ef',
      'success':'#176b50','danger':'#a32640','amber':'#765113','violet':'#583889',
      'blue_bg':'#e4e9ff','green_bg':'#dcf4e9','red_bg':'#fce5e9',
      'amber_bg':'#fff0d9','violet_bg':'#f0e7fd'}
+SPACE_SM, SPACE_MD, SPACE_LG = 8, 12, 16
+RADIUS_CONTROL, RADIUS_PANEL = 14, 18
+MOTION_FAST = 0.180
+STOPPING = 'Parada solicitada. Aguardando a etapa atual.'
+
+
+def motion_ease_enter(progress):
+    # styles/motion.css: cubic-bezier(.16, 1, .3, 1)
+    left, right = 0.0, 1.0
+    for _ in range(12):
+        t = (left + right) / 2
+        remain = 1 - t
+        x = 3 * remain * t * (0.16 * remain + 0.3 * t) + t ** 3
+        if x < progress:
+            left = t
+        else:
+            right = t
+    return 1 - (1 - (left + right) / 2) ** 3
+
+
+def client_animation_enabled():
+    if os.name != 'nt':
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+        value = wintypes.BOOL()
+        found = ctypes.windll.user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(value), 0)
+        return bool(found and value.value)
+    except (AttributeError, OSError):
+        return False
+
+
+def rounded_mask(size, radius):
+    for y in range(size):
+        dy = max(radius - y - 0.5, y + 0.5 - (size - radius), 0)
+        inset = int(max(0, radius - (radius * radius - dy * dy) ** 0.5) + 0.5)
+        yield y, inset
+
+
+def control_image(root, fill, outline, background, radius=RADIUS_CONTROL, size=None):
+    size = size or 2 * radius + 3
+    image = tk.PhotoImage(master=root, width=size, height=size)
+    image.put(background, to=(0, 0, size, size))
+    for y, inset in rounded_mask(size, radius):
+        image.put(outline, to=(inset, y, size - inset, y + 1))
+    for y, inset in rounded_mask(size - 2, radius - 1):
+        image.put(fill, to=(1 + inset, y + 1, size - 1 - inset, y + 2))
+    return image
+
+
+class Panel(tk.Frame):
+    def __init__(self, parent, fill, outline, background):
+        tk.Frame.__init__(self, parent, bg=fill)
+        canvas = tk.Canvas(self, bg=background, highlightthickness=0, borderwidth=0)
+        canvas.place(x=0, y=0, relwidth=1, relheight=1)
+
+        def draw(event):
+            width, height = event.width - 1, event.height - 1
+            radius = min(RADIUS_PANEL, width / 2, height / 2)
+            canvas.delete('panel')
+            canvas.create_polygon(
+                radius, 0, width - radius, 0, width, 0, width, radius,
+                width, height - radius, width, height, width - radius, height,
+                radius, height, 0, height, 0, height - radius, 0, radius, 0, 0,
+                smooth=True, fill=fill, outline=outline, tags='panel')
+
+        canvas.bind('<Configure>', draw)
+
 
 
 def save_error(text):
@@ -732,14 +944,22 @@ def save_error(text):
 class CadastroWindow:
     def __init__(self, root):
         self.root = root
-        root.title('SilviaStore | Cadastro de produtos 4.1')
+        root.title('SilviaStore | Cadastro de produtos 4.2')
         root.configure(bg=C['bg'])
         width = min(1240, root.winfo_screenwidth()-50)
         height = min(680, root.winfo_screenheight()-100)
         root.geometry('{}x{}'.format(width,height))
-        root.minsize(850, 540)
+        root.minsize(950, 550)
         self.events = Queue(); self.decision = Queue()
         self.running = False; self.reviewing = False
+        self.stop_event = Event()
+        self.mode = tk.StringVar(root, 'manual')
+        self.progress_animation = None
+        self.progress_target = 0
+        installed = {family.lower(): family for family in font.families(root)}
+        native_font = installed.get('segoe ui') or font.nametofont('TkDefaultFont', root=root).actual('family')
+        self.body_font = installed.get('inter', native_font)
+        self.heading_font = installed.get('inter tight', self.body_font)
         self.excel = None; self.batch = []; self.states = {}; self.active_line = None
         self.profile = None; self.log_path = None
         self.buttons = []
@@ -747,31 +967,47 @@ class CadastroWindow:
         self.file_var = tk.StringVar(root, 'Nenhuma planilha')
         self.profile_var = tk.StringVar(root, 'Integrado · novos habilitados')
         self.report_var = tk.StringVar(root, 'Nenhum relatório')
-        self.review = tk.StringVar(root, '')
         self.progress = tk.StringVar(root, '0 de 0 finalizados')
         self.values = {key:tk.StringVar(root, '0') for key in ('total','pending','success','failure','active','cancelled')}
         self.setup_style()
         self.root.report_callback_exception = self.callback_error
 
-        top = tk.Frame(root, bg=C['nav'], highlightbackground=C['border'], highlightthickness=1)
+        top = tk.Frame(root, bg=C['nav'], highlightbackground=C['border'], highlightcolor=C['border'], highlightthickness=1)
         top.pack(fill='x')
-        tk.Label(top,text='S',font=('Segoe UI',20,'bold'),bg='#39458d',fg='#e4e9ff',width=2,pady=3).pack(side='left',padx=(16,10),pady=10)
+        self.brand_mark = control_image(root, C['mark'], C['mark'], C['nav'], radius=13, size=40)
+        tk.Label(top,text='S',image=self.brand_mark,compound='center',font=(self.heading_font,16,'bold'),
+                 bg=C['nav'],fg=C['mark_ink'],bd=0).pack(side='left',padx=(SPACE_LG,SPACE_MD),pady=SPACE_SM)
         brand = tk.Frame(top,bg=C['nav']); brand.pack(side='left',pady=8)
         self.label(brand,'SilviaStore',16,True,bg=C['nav']).pack(anchor='w')
         self.label(brand,'Produtos  /  Importação Mobility',9,color=C['muted'],bg=C['nav']).pack(anchor='w')
-        self.label(top,'MODO DE TESTE  ·  confirmação manual',9,True,C['violet'],C['violet_bg'],padx=10,pady=7).pack(side='right',padx=16)
+        self.stop = self.button(top, 'Parar lote', self.request_stop, tone='danger', background=C['nav'])
+        self.stop.pack(side='right', padx=SPACE_LG)
+        self.stop.configure(state='disabled')
 
         body = tk.Frame(root,bg=C['bg']); body.pack(fill='both',expand=True,padx=16,pady=12)
         body.grid_columnconfigure(0,weight=1); body.grid_rowconfigure(0,weight=1)
         main = tk.Frame(body,bg=C['bg']); main.grid(row=0,column=0,sticky='nsew',padx=(0,12))
         heading = tk.Frame(main,bg=C['bg']); heading.pack(fill='x')
         self.label(heading,'Cadastro de produtos',21,True,bg=C['bg']).pack(anchor='w')
-        self.label(heading,'Importe, prepare e confira os dados antes de gravar.',10,color=C['muted'],bg=C['bg']).pack(anchor='w',pady=(1,10))
+        self.mode_hint = tk.StringVar(root)
+        modes = tk.Frame(main, bg=C['bg'])
+        modes.pack(fill='x', pady=(SPACE_SM, SPACE_SM))
+        self.mode_controls = []
+        for value, title in (('manual', 'Com confirmação'), ('automatic', 'Sem confirmação')):
+            choice = ttk.Radiobutton(modes, text=title, value=value, variable=self.mode,
+                                     command=self.update_mode, style='Segment.Mobility.TRadiobutton')
+            choice.pack(side='left', padx=(0, SPACE_SM))
+            self.mode_controls.append(choice)
+        hint = self.label(main, variable=self.mode_hint, size=9, color=C['muted'], bg=C['bg'])
+        hint.pack(fill='x', pady=(0, SPACE_MD))
+        hint.bind('<Configure>', lambda e: hint.configure(wraplength=e.width))
         actions = tk.Frame(main,bg=C['bg']); actions.pack(fill='x',pady=(0,10))
         for label, fn in [('Criar modelo',self.create),('Abrir Excel',self.load),('Selecionar perfil',self.choose_profile)]:
-            btn=self.button(actions,label,fn); btn.pack(side='left',padx=(0,6)); self.buttons.append(btn)
-        self.start=self.button(actions,'Preparar cadastro',self.run,True); self.start.pack(side='right'); self.start.configure(state='disabled')
+            btn=self.button(actions,label,fn,background=C['bg']); btn.pack(side='left',padx=(0,6)); self.buttons.append(btn)
+        self.start=self.button(actions,'Preparar cadastro',self.run,True,background=C['bg']); self.start.pack(side='right'); self.start.configure(state='disabled')
+        self.update_mode()
         table_card=self.card(main); table_card.pack(fill='both',expand=True)
+        self.table_card = table_card
         title_row=tk.Frame(table_card,bg=C['surface']); title_row.pack(fill='x',padx=12,pady=8)
         self.label(title_row,'Itens do lote',12,True).pack(side='left')
         self.label(title_row,variable=self.file_var,size=9,color=C['muted']).pack(side='right')
@@ -789,13 +1025,21 @@ class CadastroWindow:
         self.table.configure(yscrollcommand=sy.set,xscrollcommand=sx.set)
         self.table.grid(row=0,column=0,sticky='nsew'); sy.grid(row=0,column=1,sticky='ns'); sx.grid(row=1,column=0,sticky='ew')
 
-        self.review_panel=tk.Frame(main,bg=C['amber_bg'],highlightthickness=1,highlightbackground='#e7cf9e')
+        self.review_panel=Panel(main,C['amber_bg'],C['border'],C['bg'])
         self.label(self.review_panel,'Aguardando sua revisão',12,True,C['amber'],C['amber_bg']).pack(anchor='w',padx=12,pady=(8,2))
-        self.review_box=tk.Text(self.review_panel,height=5,wrap='word',font=('Segoe UI',10),bg=C['amber_bg'],fg=C['text'],relief='flat',padx=12,pady=3,state='disabled')
-        self.review_box.pack(fill='x')
+        review_content = tk.Frame(self.review_panel, bg=C['amber_bg'])
+        review_content.pack(fill='x', padx=SPACE_MD)
+        self.review_box=tk.Text(review_content,height=5,wrap='word',font=(self.body_font,10),bg=C['amber_bg'],fg=C['text'],relief='flat',padx=0,pady=3,state='disabled')
+        review_scroll = ttk.Scrollbar(review_content, command=self.review_box.yview)
+        self.review_box.configure(yscrollcommand=review_scroll.set)
+        review_scroll.pack(side='right', fill='y')
+        self.review_box.pack(side='left', fill='x', expand=True)
         ra=tk.Frame(self.review_panel,bg=C['amber_bg']); ra.pack(fill='x',padx=12,pady=8)
-        self.stop=self.button(ra,'Interromper / não gravar',lambda:self.answer(False)); self.stop.pack(side='left')
-        self.button(ra,'Já confirmei no Mobility',lambda:self.answer(True),True).pack(side='right')
+        self.button(ra,'Parar e revisar no ERP',self.request_stop,
+                    background=C['amber_bg']).pack(side='left')
+        self.review_approve = self.button(ra,'Já confirmei no Mobility',
+                                          self.answer,True,background=C['amber_bg'])
+        self.review_approve.pack(side='right')
 
         side=tk.Frame(body,bg=C['bg'],width=294); side.grid(row=0,column=1,sticky='nsew'); side.pack_propagate(False)
         summary=self.card(side); summary.pack(fill='x',pady=(0,8))
@@ -818,41 +1062,112 @@ class CadastroWindow:
         history=self.card(side); history.pack(fill='both',expand=True)
         self.label(history,'Atividade recente',11,True).pack(anchor='w',padx=10,pady=(8,4))
         hframe=tk.Frame(history,bg=C['surface']); hframe.pack(fill='both',expand=True,padx=9,pady=(0,8))
-        self.history=tk.Text(hframe,height=3,wrap='word',bg=C['surface'],fg=C['muted'],font=('Segoe UI',9),relief='flat',state='disabled')
+        self.history=tk.Text(hframe,height=3,wrap='word',bg=C['surface'],fg=C['muted'],font=(self.body_font,9),relief='flat',state='disabled')
         hs=ttk.Scrollbar(hframe,command=self.history.yview); self.history.configure(yscrollcommand=hs.set)
         hs.pack(side='right',fill='y'); self.history.pack(side='left',fill='both',expand=True)
         for kind,fg in [('info',C['muted']),('success',C['success']),('failure',C['danger']),('warning',C['amber'])]: self.history.tag_configure(kind,foreground=fg)
-        self.footer=tk.Frame(root,bg=C['blue_bg']); self.footer.pack(fill='x',side='bottom')
+        self.footer=tk.Frame(root,bg=C['blue_bg']); self.footer.pack(fill='x',side='bottom',before=body)
         self.footer_label=self.label(self.footer,variable=self.status,size=10,color=C['accent'],bg=C['blue_bg'],wraplength=width-48,padx=16,pady=8)
         self.footer_label.pack(fill='x')
         self.footer_label.bind('<Configure>', lambda e: self.footer_label.configure(wraplength=max(100,e.width-32)))
         root.protocol('WM_DELETE_WINDOW',self.close)
-        root.after(100,self.poll)
+        root.bind('<Escape>', lambda event:self.request_stop())
+        root.after(80,self.poll)
         self.log_event('Aplicativo iniciado.')
         if EXCEL_ERROR is not None:
             self.feedback('Dependência Excel indisponível: '+EXCEL_ERROR,'failure')
 
+    def update_mode(self):
+        automatic = self.mode.get() == 'automatic'
+        if automatic:
+            message = 'Grava e confere todo o lote automaticamente. Use Parar lote para interromper.'
+            if self.profile is not None and self.profile.get('teste_unitario', True):
+                message = 'Grava automaticamente. O perfil selecionado limita o teste a um produto.'
+        elif self.profile is None or self.profile.get('teste_unitario', True):
+            message = 'Teste unitário. Confira e grave um produto no Mobility.'
+        else:
+            message = 'Confira e grave cada produto no Mobility antes de avançar.'
+        self.mode_hint.set(message)
+        self.start.configure(text='Iniciar lote' if automatic else 'Preparar cadastro')
+
     def label(self,parent,text='',size=10,bold=False,color=None,bg=None,variable=None,**kw):
-        opts=dict(font=('Segoe UI',size,'bold' if bold else 'normal'),fg=color or C['text'],bg=bg or C['surface'],anchor='w',justify='left')
+        family = self.heading_font if bold and size >= 11 else self.body_font
+        opts=dict(font=(family,size,'bold' if bold else 'normal'),fg=color or C['text'],bg=bg or C['surface'],anchor='w',justify='left')
         opts.update(kw)
         if variable is not None: opts['textvariable']=variable
         else: opts['text']=text
         return tk.Label(parent,**opts)
 
-    def button(self,parent,text,command,primary=False):
-        bg=C['accent'] if primary else C['raised']; fg='white' if primary else C['text']
-        return tk.Button(parent,text=text,command=command,bg=bg,fg=fg,activebackground='#283c9b' if primary else C['blue_bg'],activeforeground=fg,disabledforeground='#9299ac',font=('Segoe UI',9,'bold'),relief='flat',bd=0,padx=10,pady=7,highlightthickness=1,highlightbackground=bg,takefocus=True)
+    def button(self, parent, text, command, primary=False, tone='neutral', background=None):
+        tone = 'primary' if primary else tone
+        background = background or C['surface']
+        name = '{}{}.Mobility.TButton'.format(tone, background[1:])
+        if name not in self.button_images:
+            self.style_control(name, tone, background)
+        return ttk.Button(parent, text=text, command=command, style=name, takefocus=True)
 
-    def card(self,parent):
-        return tk.Frame(parent,bg=C['surface'],highlightthickness=1,highlightbackground=C['border'])
+    def card(self, parent):
+        return Panel(parent, C['surface'], C['border'], C['bg'])
+
+    def style_control(self, name, tone, background):
+        fills = {
+            'neutral': (C['raised'], C['hover'], C['strong'], C['text']),
+            'primary': (C['accent'], C['accent_hover'], C['accent'], C['accent_ink']),
+            'danger': (C['red_bg'], C['red_bg'], C['danger'], C['danger']),
+        }
+        fill, hover, border, ink = fills[tone]
+        image_colors = [
+            (fill, border), (background, C['border']), (fill, C['accent']),
+            (hover, border), (C['selected'], C['metric_border']), (C['selected'], C['accent']),
+        ]
+        images = [control_image(self.root, color, edge, background)
+                  for color, edge in image_colors]
+        self.button_images[name] = images
+        element = name + '.surface'
+        self.style.element_create(element, 'image', images[0],
+                                  ('disabled', images[1]), ('focus', 'selected', images[5]),
+                                  ('focus', images[2]), ('selected', images[4]),
+                                  ('pressed', images[3]), ('active', images[3]),
+                                  border=RADIUS_CONTROL, padding=2, sticky='nsew')
+        widget = name.rsplit('.T', 1)[1]
+        self.style.layout(name, [(element, {'sticky':'nsew', 'children':[
+            (widget + '.padding', {'sticky':'nsew', 'children':[
+                (widget + '.label', {'sticky':'nsew'})]})]})])
+        self.style.configure(name, font=(self.body_font, 9, 'bold'), foreground=ink,
+                             background=background, padding=(SPACE_MD, SPACE_MD))
+        self.style.map(name, foreground=[('disabled', C['muted']), ('selected', C['selected_ink'])])
 
     def setup_style(self):
-        style=ttk.Style(self.root)
-        if 'clam' in style.theme_names(): style.theme_use('clam')
-        style.configure('Mobility.Treeview',font=('Segoe UI',10),rowheight=29,background=C['surface'],fieldbackground=C['surface'],foreground=C['text'],borderwidth=0)
-        style.configure('Mobility.Treeview.Heading',font=('Segoe UI',9,'bold'),background=C['raised'],foreground=C['muted'],padding=6,relief='flat')
-        style.map('Mobility.Treeview',background=[('selected','#d6dfff')],foreground=[('selected',C['text'])])
-        style.configure('Mobility.Horizontal.TProgressbar',background=C['accent'],troughcolor=C['raised'],bordercolor=C['raised'],lightcolor=C['accent'],darkcolor=C['accent'],thickness=9)
+        self.style = ttk.Style(self.root)
+        if 'clam' in self.style.theme_names():
+            self.style.theme_use('clam')
+        self.button_images = {}
+        self.style_control('Segment.Mobility.TRadiobutton', 'neutral', C['bg'])
+        self.style.configure('Mobility.Treeview', font=(self.body_font,10), rowheight=29, background=C['surface'], fieldbackground=C['surface'], foreground=C['text'], borderwidth=0)
+        self.style.configure('Mobility.Treeview.Heading', font=(self.body_font,9,'bold'), background=C['raised'], foreground=C['muted'], padding=6, relief='flat')
+        self.style.map('Mobility.Treeview', background=[('selected',C['selected'])], foreground=[('selected',C['selected_ink'])])
+        self.style.configure('Mobility.Horizontal.TProgressbar', background=C['accent'], troughcolor=C['raised'], bordercolor=C['raised'], lightcolor=C['accent'], darkcolor=C['accent'], thickness=9)
+
+    def update_progress(self, target):
+        if target == self.progress_target:
+            return
+        self.progress_target = target
+        if self.progress_animation is not None:
+            self.root.after_cancel(self.progress_animation)
+            self.progress_animation = None
+        start = float(self.bar['value'])
+        began = time.monotonic()
+
+        def frame():
+            self.progress_animation = None
+            elapsed = (time.monotonic() - began) / MOTION_FAST
+            if elapsed >= 1 or not client_animation_enabled():
+                self.bar['value'] = target
+                return
+            self.bar['value'] = start + (target - start) * motion_ease_enter(elapsed)
+            self.progress_animation = self.root.after(16, frame)
+
+        frame()
 
     def log_event(self,message,kind='info'):
         self.history.configure(state='normal'); self.history.insert('end',time.strftime('%H:%M:%S')+'  '+message+'\n',kind)
@@ -874,16 +1189,25 @@ class CadastroWindow:
         states=list(self.states.values()); total=len(states)
         d={'total':total,'pending':states.count('pending'),'success':states.count('success'),'failure':states.count('failure'),'active':states.count('active')+states.count('review'),'cancelled':states.count('cancelled')}
         for k,v in d.items(): self.values[k].set(str(v))
-        done=d['success']+d['failure']+d['cancelled']; self.progress.set('{} de {} finalizados'.format(done,total)); self.bar['value']=100.0*done/total if total else 0
+        done=d['success']+d['failure']+d['cancelled']; self.progress.set('{} de {} finalizados'.format(done,total)); self.update_progress(100.0*done/total if total else 0)
 
     def set_row(self,line,state,text):
         iid=str(line)
         if self.table.exists(iid):
-            self.states[line]=state; self.table.set(iid,'etapa',text); self.table.item(iid,tags=(state,)); self.table.see(iid); self.counts()
+            self.states[line] = state
+            self.table.set(iid, 'etapa', text)
+            self.table.item(iid, tags=(state,))
+            if state == 'active':
+                self.table.see(iid)
+            self.counts()
 
     def reset_rows(self):
-        for line,item in self.batch: self.set_row(line,'pending','Pendente')
-        self.active_line=None; self.counts()
+        for line, item in self.batch:
+            self.states[line] = 'pending'
+            self.table.set(str(line), 'etapa', 'Pendente')
+            self.table.item(str(line), tags=('pending',))
+        self.active_line = None
+        self.counts()
 
     def create(self):
         path=filedialog.asksaveasfilename(parent=self.root,defaultextension='.xlsx',initialfile='produtos.xlsx',filetypes=[('Excel','*.xlsx')])
@@ -911,7 +1235,7 @@ class CadastroWindow:
             with Path(path).open('r',encoding='utf-8-sig') as f: config=json.load(f)
             Profile(config)
         except Exception as e: self.feedback('Perfil inválido: '+str(e),'failure'); return
-        self.profile=config; self.profile_var.set(Path(path).name+' | '+('novos habilitados' if config.get('permitir_novos') else 'só existentes')); self.feedback('Perfil selecionado.','success')
+        self.profile=config; self.profile_var.set(Path(path).name+' | '+('novos habilitados' if config.get('permitir_novos') else 'só existentes')); self.update_mode(); self.feedback('Perfil selecionado.','success')
 
     def show_report(self):
         if self.log_path is None: return
@@ -925,73 +1249,176 @@ class CadastroWindow:
             except Exception as e: self.feedback(str(e),'failure')
 
     def run(self):
-        if self.running or not self.batch: return
-        config=self.profile if self.profile is not None else json.loads(PROFILE_EXAMPLE)
-        try: p=Profile(config)
-        except Exception as e: self.feedback(str(e),'failure'); return
-        if p.pilot and len(self.batch)!=1: self.feedback('Modo de teste: use uma planilha com um único produto.','warning'); return
-        logs=prior_logs(self.excel); permission=False
+        if self.running or not self.batch:
+            return
+        automatic = self.mode.get() == 'automatic'
+        config = self.profile if self.profile is not None else json.loads(PROFILE_EXAMPLE)
+        if automatic and self.profile is None:
+            config['teste_unitario'] = False
+        if config.get('teste_unitario', True) and len(self.batch) != 1:
+            self.feedback('Modo de teste. Use uma planilha com um único produto.', 'warning')
+            return
+        logs = prior_logs(self.excel)
         if logs:
-            message=('Foram encontrados {} relatório(s) anterior(es).\n\nContinuar repetirá o lote e poderá SOMAR O ESTOQUE NOVAMENTE se algum produto já tiver sido gravado. Confira no Mobility se nada foi gravado ou se a repetição é realmente desejada.\n\nOs relatórios anteriores serão preservados.\n\nContinuar mesmo assim?').format(len(logs))
-            self.feedback('Relatório anterior encontrado. Confira antes de repetir.','warning')
-            if not messagebox.askyesno('Atenção: possível duplicação de estoque',message,icon='warning',parent=self.root,default='no'): return
-            permission=True; self.log_event('Operador autorizou nova tentativa.','warning')
-        self.reset_rows(); self.log_path=None; self.report_var.set('Preparando relatório'); self.open_report.configure(state='disabled')
-        self.running=True; self.reviewing=False
-        for b in self.buttons+[self.start]: b.configure(state='disabled')
+            message = ('Foram encontrados {} relatório(s) anterior(es).\n\n'
+                       'Repetir o lote pode somar o estoque novamente. Confira as gravações no Mobility. '
+                       'Os relatórios anteriores serão preservados.\n\nRepetir o lote?').format(len(logs))
+            self.feedback('Relatório anterior encontrado. Confira antes de repetir.', 'warning')
+            if not messagebox.askyesno('Atenção à duplicação de estoque', message, icon='warning',
+                                       parent=self.root, default='no'):
+                return
+            self.log_event('Operador autorizou nova tentativa.', 'warning')
+        if automatic:
+            message = ('Gravar {} produto(s) de {} sem confirmação por linha?\n\n'
+                       'O lote atualiza estoque e preços. Mantenha o Mobility livre durante a execução. '
+                       'Parar lote interrompe as próximas ações '
+                       'e preserva as gravações já iniciadas.').format(len(self.batch), self.excel.name)
+            if not messagebox.askyesno('Autorizar gravação automática', message, icon='warning',
+                                       parent=self.root, default='no'):
+                return
+        self.reset_rows()
+        self.log_path = None
+        self.report_var.set('Preparando relatório')
+        self.open_report.configure(state='disabled')
+        self.stop_event = Event()
+        self.decision = Queue()
+        self.running = True
+        self.reviewing = False
+        for button in self.buttons + self.mode_controls + [self.start]:
+            button.configure(state='disabled')
+        self.stop.configure(state='normal')
         self.feedback('Conectando ao Mobility...')
-        Thread(target=self.work,args=(config,permission),daemon=True).start()
+        Thread(target=self.work, args=(config, bool(logs), automatic), daemon=True).start()
 
-    def work(self,config,permission):
-        def review(item,result):
-            self.events.put(('review',review_text(item,result)+'\n\n'+review_instructions(result))); return self.decision.get()
-        def notify(kind,line,message): self.events.put(('notify',(kind,line,message)))
+    def work(self, config, permission, automatic):
+        def review(item, result):
+            self.events.put(('review', review_text(item, result) + '\n\n' + review_instructions()))
+            while not self.stop_event.is_set():
+                try:
+                    return self.decision.get(timeout=0.08)
+                except Empty:
+                    pass
+            return False
+
+        def notify(kind, line, message):
+            self.events.put(('notify', (kind, line, message)))
+
         try:
-            if read_batch(self.excel)!=self.batch: raise ValueError('O Excel mudou. Abra novamente a planilha.')
-            result=run_batch(self.excel,self.batch,config,review,lambda line,stage:self.events.put(('stage',(line,stage))),notify=notify,allow_existing_log=permission)
-            self.events.put(('done',result))
-        except Exception as e:
-            path=save_error(traceback.format_exc()); self.events.put(('error','{} | Diagnóstico: {}'.format(e,path)))
+            if read_batch(self.excel) != self.batch:
+                raise ValueError('O Excel mudou. Abra novamente a planilha.')
+            result = run_batch(self.excel, self.batch, config, review,
+                               lambda line, stage:self.events.put(('stage', (line, stage))),
+                               notify=notify, allow_existing_log=permission, automatic=automatic,
+                               stop_event=self.stop_event)
+            self.events.put(('done', result))
+        except BatchStopped as error:
+            self.events.put(('stopped', str(error)))
+        except Exception as error:
+            path = save_error(traceback.format_exc())
+            self.events.put(('error', '{} | Diagnóstico: {}'.format(error, path)))
 
     def poll(self):
         try:
             while True:
-                try: kind,payload=self.events.get_nowait()
-                except Empty: break
-                if kind=='stage':
-                    line,stage=payload; self.set_row(line,'active',stage); self.feedback('Linha {}: {}'.format(line,stage))
-                elif kind=='notify':
-                    event,line,msg=payload
-                    if event=='report':
-                        self.log_path=Path(msg); self.report_var.set(self.log_path.name[:35] + ('…' if len(self.log_path.name)>35 else '')); self.open_report.configure(state='normal')
-                    elif event=='line_start': self.active_line=line; self.set_row(line,'active','Em andamento')
-                    elif event=='line_success': self.set_row(line,'success','Confirmado pelo operador'); self.active_line=None; self.feedback('Produto confirmado pelo operador.','success')
-                    elif event=='line_failure': self.set_row(line,'failure','Falha: '+msg); self.active_line=None; self.feedback(msg,'failure')
-                    elif event=='line_review_stop': self.set_row(line,'cancelled','Cancelado na revisão'); self.active_line=None; self.feedback('Revisão interrompida. Cancele a edição no Mobility.','warning')
-                elif kind=='review':
-                    self.reviewing=True
-                    if self.active_line is not None: self.set_row(self.active_line,'review','Em revisão')
-                    self.review_box.configure(state='normal'); self.review_box.delete('1.0','end'); self.review_box.insert('1.0',payload); self.review_box.configure(state='disabled')
-                    self.review_panel.pack(fill='x',pady=(8,0)); self.root.lift(); self.feedback('Confira os valores no Mobility. Nenhuma gravação automática.','warning')
-                elif kind in ('error','done'):
-                    self.running=False; self.reviewing=False; self.review_panel.pack_forget()
-                    for b in self.buttons+[self.start]: b.configure(state='normal')
-                    if kind=='error':
-                        if self.active_line is not None: self.set_row(self.active_line,'failure',payload)
-                        self.active_line=None; self.feedback(payload,'failure')
-                    else:
-                        count,log,completed=payload; self.log_path=log; self.report_var.set(log.name[:35] + ('…' if len(log.name)>35 else '')); self.open_report.configure(state='normal')
-                        if completed: self.feedback('Lote concluído: {} produto(s) confirmado(s) pelo operador.'.format(count),'success')
-                        else: self.log_event('Lote interrompido. Relatório preservado.','warning')
-        finally: self.root.after(100,self.poll)
+                try:
+                    kind, payload = self.events.get_nowait()
+                except Empty:
+                    break
+                if kind == 'stage':
+                    line, stage = payload
+                    if not self.stop_event.is_set():
+                        self.set_row(line, 'active', stage)
+                        self.feedback('Linha {} · {}'.format(line, stage))
+                elif kind == 'notify':
+                    self.update_line(*payload)
+                elif kind == 'review':
+                    if self.stop_event.is_set():
+                        continue
+                    self.reviewing = True
+                    if self.active_line is not None:
+                        self.set_row(self.active_line, 'review', 'Em revisão')
+                    self.review_box.configure(state='normal')
+                    self.review_box.delete('1.0', 'end')
+                    self.review_box.insert('1.0', payload)
+                    self.review_box.configure(state='disabled')
+                    self.review_panel.pack(side='bottom', fill='x', before=self.table_card, pady=(SPACE_SM, 0))
+                    self.root.lift()
+                    self.feedback('Confira os valores no Mobility antes de gravar.', 'warning')
+                elif kind in ('error', 'done', 'stopped'):
+                    self.finish(kind, payload)
+        finally:
+            self.root.after(80, self.poll)
 
-    def answer(self,approved):
+    def set_report(self, path):
+        self.log_path = path
+        self.report_var.set(path.name[:35] + ('…' if len(path.name) > 35 else ''))
+        self.open_report.configure(state='normal')
+
+    def update_line(self, event, line, message):
+        if event == 'report':
+            self.set_report(Path(message))
+            return
+        if event == 'line_start':
+            self.active_line = line
+            self.set_row(line, 'active', 'Em andamento')
+            return
+        state, label, severity = {
+            'line_success': ('success', message, 'success'),
+            'line_failure': ('failure', 'Falha', 'failure'),
+            'line_uncertain': ('failure', 'Gravação a conferir', 'warning'),
+            'line_review_stop': ('cancelled', 'Interrompido', 'warning'),
+        }[event]
+        self.set_row(line, state, label)
+        self.active_line = None
+        self.feedback('Linha {} · {}'.format(line, message), severity)
+
+    def finish(self, kind, payload):
+        self.running = False
+        self.reviewing = False
+        self.review_panel.pack_forget()
+        for button in self.buttons + self.mode_controls + [self.start]:
+            button.configure(state='normal')
+        self.stop.configure(state='disabled')
+        if kind == 'error':
+            if self.active_line is not None:
+                self.set_row(self.active_line, 'failure', 'Falha')
+            self.active_line = None
+            self.feedback(payload, 'failure')
+        elif kind == 'stopped':
+            self.report_var.set('Nenhum relatório')
+            self.feedback(payload, 'warning')
+        else:
+            count, log, completed = payload
+            self.set_report(log)
+            if completed:
+                self.feedback('Lote concluído. {} produto(s) confirmado(s).'.format(count), 'success')
+            else:
+                if self.status.get() == STOPPING:
+                    self.feedback('Lote interrompido. Confira o estado do Mobility.', 'warning')
+                self.log_event('Lote interrompido. Relatório preservado.', 'warning')
+
+    def request_stop(self):
+        if not self.running or self.stop_event.is_set():
+            return
+        self.stop_event.set()
         if self.reviewing:
-            if approved and not messagebox.askyesno('Confirmar registro','Você já clicou em Confirmar no Mobility e verificou que os dados foram gravados?',parent=self.root,default='no'): return
-            self.reviewing=False; self.review_panel.pack_forget(); self.decision.put(approved)
+            self.reviewing = False
+            self.review_panel.pack_forget()
+        self.stop.configure(state='disabled')
+        self.feedback(STOPPING, 'warning')
+
+    def answer(self):
+        if self.reviewing and messagebox.askyesno(
+                'Confirmar registro', 'Você já confirmou e verificou a gravação no Mobility?',
+                parent=self.root, default='no'):
+            self.reviewing = False
+            self.review_panel.pack_forget()
+            self.decision.put(True)
 
     def close(self):
-        if self.running: self.feedback('Operação em curso. Use Interromper durante a revisão.','warning'); return
+        if self.running:
+            self.request_stop()
+            return
         self.root.destroy()
 
 

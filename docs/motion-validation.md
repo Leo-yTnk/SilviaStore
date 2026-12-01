@@ -68,3 +68,9 @@ Chrome e Edge verificaram a mesma posição horizontal da marca, do ícone do bo
 - Ficam pendentes Firefox, Safari, Safari no iPhone, Chrome no Android, toque em hardware, leitores de tela, mudança de preferência durante uma sessão real e medições de FPS, CLS e INP em dispositivos representativos. Os tamanhos de tablet e celular foram verificados por viewport.
 - A identidade visual entre páginas (A02), as atualizações parciais de tabelas (E61), as etapas detalhadas da importação (H99) e as bordas de rolagem (J124) estão entre os pontos em aberto. A checklist contém justificativas dos casos que não se aplicam à interface atual.
 - As molas físicas são demonstradas no laboratório. Para os fluxos comerciais atuais, as transições temporizadas dispensam elasticidade. A prévia de catálogo representa cada grupo e a checklist aponta os componentes reais para teste individual.
+
+## Cadastro Mobility 4.2
+
+A ferramenta Tkinter usa a paleta clara, os raios de controles e painéis e as fontes locais do design system. A barra segue os padrões E55 e H97 do catálogo. A quantidade concluída aparece imediatamente e a barra interpola em 180 ms, a partir da posição exibida, com a curva de entrada do site. O Windows pode desativar essa interpolação pela preferência de animação da área do cliente. Seleção de modo, foco, mensagens e ações de parada têm atualização imediata.
+
+Em Tk no Linux, foram exercitados a abertura a 1366 × 768, o painel de revisão no tamanho mínimo, a seleção de modo, a parada por Escape e o redirecionamento e desligamento da animação de progresso. Foram simulados os fluxos de gravação, releitura, divergência e interrupção do lote. A tipografia instalada, o comportamento de foco e os diálogos reais do ERP ainda precisam ser verificados no Windows 7 do caixa.
