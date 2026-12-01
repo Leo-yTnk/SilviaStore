@@ -12,8 +12,8 @@ try {
 const host = "127.0.0.1:4173";
 const origin = `http://${host}`;
 const key = process.env.GEMINI_API_KEY?.trim();
-const maxPayload = 1024;
-const assetTypes = { html: "text/html; charset=utf-8", css: "text/css; charset=utf-8", js: "text/javascript; charset=utf-8", woff2: "font/woff2" };
+const maxPayload = 4096;
+const assetTypes = { html: "text/html; charset=utf-8", css: "text/css; charset=utf-8", js: "text/javascript; charset=utf-8", mjs: "text/javascript; charset=utf-8", woff2: "font/woff2" };
 
 function json(response, status, body) {
   response.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
@@ -49,7 +49,7 @@ createServer(async (request, response) => {
   const path = request.url.split("?", 1)[0];
   if (path === "/api/gemini-summary") return summarize(request, response);
   const asset = path === "/" ? "/index.html" : path;
-  const allowed = asset === "/index.html" || /^\/(?:src\/[\w-]+\.js|styles\/[\w-]+\.css|assets\/fonts\/[\w-]+\.woff2)$/.test(asset);
+  const allowed = asset === "/index.html" || /^\/(?:src\/[\w-]+\.m?js|styles\/[\w-]+\.css|assets\/fonts\/[\w-]+\.woff2)$/.test(asset);
   if (!allowed || !["GET", "HEAD"].includes(request.method)) {
     return json(response, 404, { error: "Página não encontrada." });
   }

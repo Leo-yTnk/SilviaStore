@@ -1,134 +1,24 @@
-"use strict";
+import { normalize, formatDay, cents, calendarDay } from "./csv.mjs";
+import { autoMapping, detectTable, normalizeRows } from "./imports.mjs";
+import { store } from "./bi-store.mjs";
 
 const $ = id => document.getElementById(id);
 const money = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 const format = cents => cents === null ? "—" : money.format(cents / 100);
 const collator = new Intl.Collator("pt-BR", { numeric: true });
 const sortLabels = (a, b) => collator.compare(a.label, b.label);
-const normalize = value => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
-const label = value => value.trim().replace(/\s+/g, " ");
-const dayMs = 86400000;
-const dayFormat = new Intl.DateTimeFormat("pt-BR", {timeZone: "UTC", day: "2-digit", month: "2-digit", year: "numeric"});
-const formatDay = day => dayFormat.format(day * dayMs);
 const methods = new Map();
 const rules = new Map();
 const dailyReceipts = new Map();
 let sales = [];
-let loadVersion = 0;
+let currentBatch = null;
 
-function parseCSV(text, separator) {
-  const rows = [];
-  let row = [], field = "", quoted = false, closed = false;
-  function finishField() {
-    row.push(field);
-    field = "";
-    closed = false;
-  }
-  function finishRow() {
-    finishField();
-    if (row.some(value => value.trim())) rows.push(row);
-    row = [];
-  }
-  for (let index = 0; index < text.length; index++) {
-    const char = text[index];
-    if (quoted) {
-      if (char !== '"') field += char;
-      else if (text[index + 1] === '"') { field += '"'; index++; }
-      else { quoted = false; closed = true; }
-    } else if (char === separator) {
-      finishField();
-    } else if (char === "\n" || char === "\r") {
-      finishRow();
-      if (char === "\r" && text[index + 1] === "\n") index++;
-    } else if (closed) {
-      if (char !== " " && char !== "\t") throw new Error("Há aspas fora do padrão no CSV.");
-    } else if (char === '"' && !field.trim()) {
-      field = "";
-      quoted = true;
-    } else {
-      field += char;
-    }
-  }
-  if (quoted) throw new Error("Há um campo com aspas sem fechamento no CSV.");
-  finishRow();
-  return rows;
-}
-
-const columns = {
-  method: ["forma de pagamento", "meio de pagamento", "metodo de pagamento"],
-  gross: ["valor bruto", "total bruto", "valor da venda"],
-  fee: ["valor taxa", "valor da taxa", "taxa cobrada"],
-  net: ["valor liquido", "total liquido"],
-  saleDate: ["data da transacao", "data da venda"],
-  release: ["data prevista de liberacao", "data prevista de recebimento"],
-  canceled: ["data do cancelamento", "data de cancelamento"],
-  brand: ["bandeira"],
-  installment: ["parcela", "parcelamento", "parcelas"],
-  status: ["status", "situacao"]
-};
-
-function readTable(text) {
-  const firstLine = text.split(/\r?\n/, 1)[0];
-  for (const separator of [";", ",", "\t"]) {
-    let header;
-    try {
-      header = (parseCSV(firstLine, separator)[0] || []).map(normalize);
-    } catch {
-      continue;
-    }
-    const indices = Object.fromEntries(Object.entries(columns).map(([key, aliases]) =>
-      [key, header.findIndex(value => aliases.includes(value))]));
-    if (indices.method >= 0 && indices.gross >= 0) {
-      return { rows: parseCSV(text, separator).slice(1), indices, width: header.length };
-    }
-  }
-  throw new Error("O CSV precisa ter as colunas Forma de Pagamento e Valor Bruto no cabeçalho.");
-}
-
-function cents(raw) {
-  let value = raw.trim().replace(/^R\$\s*/i, "").trim();
-  if (/^-?\d{1,3}(\.\d{3})+(,\d{1,2})?$/.test(value)) value = value.replace(/\./g, "");
-  if (!/^-?\d+(?:[.,]\d{1,2})?$/.test(value)) return null;
-  const [whole, decimal = ""] = value.replace(/^-/, "").split(/[.,]/);
-  const result = (Number(whole) * 100 + Number(decimal.padEnd(2, "0"))) * (value.startsWith("-") ? -1 : 1);
-  return Number.isSafeInteger(result) ? result : null;
-}
-
-function calendarDay(raw) {
-  const value = raw.trim();
-  const brazil = /^(\d{2})\/(\d{2})\/(\d{4})(?=$|[ T])/.exec(value);
-  const iso = /^(\d{4})-(\d{2})-(\d{2})(?=$|[ T])/.exec(value);
-  if (!brazil && !iso) return null;
-  const [year, month, day] = (brazil ? [brazil[3], brazil[2], brazil[1]] : iso.slice(1)).map(Number);
-  const time = Date.UTC(year, month - 1, day);
-  return new Date(time).getUTCDate() === day && new Date(time).getUTCMonth() === month - 1 ? time / dayMs : null;
-}
-
-function importSales(text) {
-  const { rows, indices, width } = readTable(text.replace(/^\uFEFF/, ""));
-  const approved = new Set(["aprovada", "aprovado", "approved", "paga", "pago", "paid", "confirmada", "confirmado", "concluida", "concluido", "liquidada", "liquidado", "recebida", "recebido"]);
-  let excluded = 0, invalid = 0;
-  const accepted = [];
-  for (const row of rows) {
-    if (row.length !== width) { invalid++; continue; }
-    const get = key => row[indices[key]] || "";
-    if (get("canceled").trim().replace(/^[-–—]+$/, "") || (indices.status >= 0 && !approved.has(normalize(get("status"))))) {
-      excluded++;
-      continue;
-    }
-    const gross = cents(get("gross"));
-    const method = label(get("method"));
-    if (gross === null || gross < 0 || !method) { invalid++; continue; }
-    const brand = label(get("brand"));
-    const installment = label(get("installment"));
+function asLegacyPayments(records) {
+  return records.map(({ day, method, brand, installment, gross, fee, net, release }) => {
     const methodKey = normalize(method);
-    const ruleKey = JSON.stringify([methodKey, normalize(brand), normalize(installment)]);
-    accepted.push({
-      method, brand, installment, methodKey, ruleKey, gross, fee: cents(get("fee")), net: cents(get("net")),
-      date: calendarDay(get("saleDate")), release: calendarDay(get("release"))
-    });
-  }
-  return { accepted, invalid, excluded, noStatus: indices.status < 0 };
+    return { method, brand, installment, methodKey, gross, fee, net, release, date: day,
+      ruleKey: JSON.stringify([methodKey, normalize(brand), normalize(installment)]) };
+  });
 }
 
 function notice(message, error = false) {
@@ -173,7 +63,6 @@ function applyImport(result, demo = false) {
   if (result.invalid) messages.push(result.invalid + " linha(s) com formato, meio ou valor bruto inválido.");
   if (result.noStatus && !demo) messages.push("CSV sem coluna Status. Confira se ele contém apenas vendas confirmadas.");
   notice(messages.join(" "), !sales.length);
-  document.dispatchEvent(new Event("sales-report-changed"));
 }
 
 function cell(row, value, numeric = false, heading = false) {
@@ -520,7 +409,7 @@ function extraNotice(message, error = false) {
   $("extra-note").classList.toggle("error", error);
 }
 
-const openFile = () => $("file").click();
+const openFile = () => { location.hash = "dados"; };
 $("browse").addEventListener("click", openFile);
 $("browse-empty").addEventListener("click", openFile);
 
@@ -539,8 +428,10 @@ $("demo").addEventListener("click", () => {
     notice("Já existe um relatório aberto. Limpe o relatório para explorar o exemplo.");
     return;
   }
-  loadVersion++;
-  applyImport(importSales(demoCSV), true);
+  currentBatch = null;
+  const table = detectTable(demoCSV);
+  const result = normalizeRows(table, "payments", autoMapping(table.headers, "payments"));
+  applyImport({ accepted: asLegacyPayments(result.records.map(({ record }) => record)) }, true);
   $("dashboard").focus({ preventScroll: true });
 });
 $("source").addEventListener("change", renderSchedule);
@@ -562,14 +453,13 @@ $("extra-receipt").addEventListener("submit", event => {
   extraNotice((existing ? "Valor atualizado." : "Valor registrado.") + visibility);
 });
 $("clear").addEventListener("click", () => {
-  loadVersion++;
+  currentBatch = null;
   sales = [];
   rules.clear();
   methods.clear();
   dailyReceipts.clear();
   $("extra-receipt").reset();
   extraNotice("");
-  $("file").value = "";
   renderControls();
   refreshFigures();
   $("dashboard").hidden = true;
@@ -579,29 +469,15 @@ $("clear").addEventListener("click", () => {
   $("period").textContent = "Acompanhe vendas e recebimentos.";
   $("clear").hidden = true;
   notice("");
-  document.dispatchEvent(new Event("sales-report-changed"));
   $("browse").focus();
 });
-$("file").addEventListener("change", async () => {
-  const file = $("file").files[0];
-  if (!file) return;
-  const version = ++loadVersion;
-  $("file").value = "";
-  try {
-    const bytes = await file.arrayBuffer();
-    let text;
-    if (bytes.byteLength >= 2 && [0xFEFF, 0xFFFE].includes(new DataView(bytes).getUint16(0))) {
-      const bigEndian = new DataView(bytes).getUint16(0) === 0xFEFF;
-      text = new TextDecoder(bigEndian ? "utf-16be" : "utf-16le").decode(bytes);
-    } else {
-      try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
-      catch { text = new TextDecoder("windows-1252").decode(bytes); }
-    }
-    if (version === loadVersion) applyImport(importSales(text));
-  } catch (error) {
-    if (version !== loadVersion) return;
-    const detail = ["Há aspas fora do padrão no CSV.", "Há um campo com aspas sem fechamento no CSV.", "O CSV precisa ter as colunas Forma de Pagamento e Valor Bruto no cabeçalho."];
-    const message = detail.includes(error.message) ? error.message : "Falha ao ler o CSV selecionado.";
-    notice(message + (sales.length ? " O relatório anterior continua em exibição." : ""), true);
-  }
+document.addEventListener("open-payment-batch", event => {
+  currentBatch = event.detail;
+  applyImport({ accepted: asLegacyPayments(currentBatch.records) });
+  location.hash = "vendas";
+});
+
+document.addEventListener("bi-updated", () => {
+  if (currentBatch && !store.state.batches.some(batch =>
+    !batch.reversed && batch.hash === currentBatch.hash && batch.created === currentBatch.created)) $("clear").click();
 });
