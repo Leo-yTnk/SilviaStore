@@ -1,4 +1,6 @@
-"use strict";
+import { installFolds, setBusy } from "./motion.mjs";
+
+installFolds();
 
 const login = document.getElementById("login-form");
 const verify = document.getElementById("verify-form");
@@ -13,7 +15,7 @@ async function action(endpoint, body, onSuccess) {
   busy = true;
   const controls = document.querySelectorAll("button");
   controls.forEach(button => { button.disabled = true; });
-  status.textContent = "Aguarde…";
+  setBusy(status, "Aguarde.", true);
   try {
     const response = await fetch("/api/auth/" + endpoint, {
       method: "POST",

@@ -4,7 +4,7 @@ const cookieName = "__Host-silvia";
 const jwt = /^[\w-]+\.[\w-]+\.[\w-]+$/;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const authActions = new Set(["/api/auth/login", "/api/auth/enroll", "/api/auth/verify", "/api/auth/logout"]);
-const publicAssets = new Set(["/src/login.js", "/src/theme.js", "/styles/system.css", "/styles/fonts.css",
+const publicAssets = new Set(["/src/login.js", "/src/theme.js", "/src/motion.mjs", "/styles/motion.css", "/styles/system.css", "/styles/fonts.css",
   "/styles/login.css", "/assets/fonts/inter-latin.woff2", "/assets/fonts/inter-tight-latin.woff2"]);
 const appAssets = new Set(["/src/shell.js", "/src/sales.js", "/src/account.js", "/styles/sales.css", "/styles/bi.css",
   "/src/csv.mjs", "/src/imports.mjs", "/src/bi-store.mjs", "/src/metrics.mjs", "/src/bi-ui.mjs",

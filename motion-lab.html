@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Motion Lab · SilviaStore</title>
+  <link rel="stylesheet" href="styles/system.css">
+  <link rel="stylesheet" href="styles/motion.css">
+  <link rel="stylesheet" href="styles/motion-lab.css">
+  <script type="module" src="src/motion-lab.mjs"></script>
+</head>
+<body>
+  <main class="main-area lab">
+    <h1>Motion Lab</h1>
+    <p class="muted">Catálogo e testes de movimento com dados demonstrativos.</p>
+    <section class="panel lab-stack" aria-labelledby="lab-demo">
+      <h2 id="lab-demo">Comparar molas</h2>
+      <div class="lab-settings">
+        <label>Velocidade <input id="lab-speed" type="range" min=".25" max="2" step=".25" value="1"></label>
+        <label>Duração da prévia <input id="lab-duration" type="range" min="80" max="550" step="5" value="250"></label>
+        <label>Fator de amortecimento <input id="lab-damping" type="range" min=".65" max="1.5" step=".05" value="1"></label>
+        <label><input id="lab-reduced" type="checkbox"> Movimento reduzido</label>
+        <label><input id="lab-light" type="checkbox"> Tema claro</label>
+      </div>
+      <div id="lab-tracks" class="lab-stack" aria-label="Smooth, Snappy e Bouncy"></div>
+      <div class="actions">
+        <button type="button" id="lab-play">Reproduzir</button>
+        <button type="button" id="lab-reverse">Reverter</button>
+        <button type="button" id="lab-redirect">Redirecionar</button>
+        <button type="button" id="lab-repeat">Simular cliques rápidos</button>
+      </div>
+      <details><summary>Testar expansão e recolhimento</summary><p>Abra, feche e inverta o movimento durante a transição.</p></details>
+    </section>
+    <section class="panel lab-stack" aria-labelledby="lab-catalog">
+      <h2 id="lab-catalog">Catálogo</h2>
+      <label>Buscar por ID ou nome <input id="lab-search" type="search"></label>
+      <label>Animação <select id="lab-select"></select></label>
+      <p id="lab-purpose"></p>
+      <p class="muted" id="lab-context" role="status"></p>
+      <button type="button" id="lab-preview">Reproduzir prévia do grupo</button>
+      <div class="lab-example" id="lab-example" aria-hidden="true">Exemplo de interface</div>
+      <p class="muted">A prévia mostra uma interação representativa do grupo. O estado do catálogo descreve a integração no produto.</p>
+    </section>
+  </main>
+</body>
+</html>

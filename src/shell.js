@@ -1,3 +1,6 @@
+import { installFolds, reveal } from "./motion.mjs";
+
+installFolds();
 (() => {
   "use strict";
   const nav = document.getElementById("primary-nav");
@@ -20,7 +23,35 @@
   const sections = new Set(["visao", "recebimentos", "conferencia", "regras"]);
   const views = [...document.querySelectorAll("main > .view")];
   let currentView;
+  let currentRoute;
   let compact = false;
+  const scrollByEntry = new Map();
+  let entry = 0;
+  let nextEntry = 0;
+  history.scrollRestoration = "manual";
+  history.replaceState({ ...history.state, silviaEntry: entry }, "");
+
+  const indicator = document.createElement("span");
+  indicator.className = "nav-indicator";
+  indicator.hidden = true;
+  indicator.setAttribute("aria-hidden", "true");
+  nav.prepend(indicator);
+  const backdrop = document.createElement("div");
+  backdrop.className = "nav-backdrop";
+  backdrop.setAttribute("aria-hidden", "true");
+  nav.before(backdrop);
+  backdrop.addEventListener("click", () => renderMenu(false));
+  const desktopLink = () => nav.querySelector('[aria-current="page"]');
+  function alignIndicator() {
+    const link = desktopLink();
+    indicator.hidden = !link || !link.offsetWidth;
+    if (indicator.hidden) return;
+    indicator.style.width = link.offsetWidth + "px";
+    indicator.style.height = link.offsetHeight + "px";
+    indicator.style.translate = link.offsetLeft + "px " + link.offsetTop + "px";
+  }
+  if ("ResizeObserver" in window) new ResizeObserver(alignIndicator).observe(nav);
+  else window.addEventListener("resize", alignIndicator);
 
   function renderMenu(expanded = !mobile.matches && !compact) {
     const closedOnMobile = mobile.matches && !expanded;
@@ -28,15 +59,20 @@
     nav.inert = closedOnMobile;
     shell.classList.toggle("nav-compact", !mobile.matches && !expanded);
     nav.classList.toggle("mobile-open", mobile.matches && expanded);
+    backdrop.classList.toggle("visible", mobile.matches && expanded);
     toggle.setAttribute("aria-expanded", String(expanded));
     toggle.setAttribute("aria-label", expanded ? "Recolher menu" : "Abrir menu");
+    alignIndicator();
   }
 
-  function renderRoute(focus = false) {
+  function renderRoute(focus = false, back = false, restoredScroll) {
     const hash = location.hash.slice(1);
     const route = sections.has(hash) ? "vendas" : Object.hasOwn(routes, hash) || Object.hasOwn(future, hash) ? hash : "inicio";
     const view = document.getElementById((routes[route] || "future") + "-view");
     const changed = currentView !== view;
+    const changedRoute = currentRoute !== route;
+    const initial = currentRoute === undefined;
+    currentRoute = route;
     currentView = view;
     for (const candidate of views) candidate.hidden = candidate !== view;
     for (const link of nav.querySelectorAll("[data-route]")) {
@@ -54,8 +90,13 @@
     }
     document.title = title.textContent + " · Loja Silvia";
     if (mobile.matches) renderMenu(false);
+    alignIndicator();
+    if (changedRoute && !initial) reveal(view.querySelector(".page-heading") ?? title, back ? -1 : 1);
     const target = sections.has(hash) ? document.getElementById(hash) : null;
-    if (target && !target.closest("[hidden]")) {
+    if (restoredScroll !== undefined) {
+      window.scrollTo(0, restoredScroll);
+      if (target && !target.closest("[hidden]")) target.tabIndex = -1;
+    } else if (target && !target.closest("[hidden]")) {
       target.scrollIntoView();
       target.tabIndex = -1;
     } else if (focus || changed) window.scrollTo(0, 0);
@@ -72,20 +113,35 @@
     renderMenu(opening);
     if (mobile.matches && opening) nav.querySelector('[aria-current="page"]')?.focus();
   });
-  nav.addEventListener("keydown", event => {
-    if (event.key !== "Escape" || !mobile.matches) return;
+  document.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || !nav.classList.contains("mobile-open")) return;
     renderMenu(false);
     toggle.focus();
   });
   document.addEventListener("click", event => {
     if (mobile.matches && !event.target.closest(".sidebar")) renderMenu(false);
     const link = event.target.closest("a[href^='#']");
-    if (!link || !link.hash || link.hash !== location.hash || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (!link || !link.hash || event.defaultPrevented || event.button !== 0 ||
+        event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || link.target || link.hasAttribute("download")) return;
+    const destination = link.hash.slice(1);
+    if (!sections.has(destination) && !Object.hasOwn(routes, destination) && !Object.hasOwn(future, destination)) return;
     event.preventDefault();
+    if (link.hash !== location.hash) {
+      scrollByEntry.set(entry, window.scrollY);
+      entry = ++nextEntry;
+      history.pushState({ silviaEntry: entry }, "", link.hash);
+    }
     renderRoute(true);
   });
   mobile.addEventListener("change", () => renderMenu());
-  window.addEventListener("hashchange", () => renderRoute(true));
+  window.addEventListener("hashchange", () => {
+    scrollByEntry.set(entry, window.scrollY);
+    const destination = history.state?.silviaEntry;
+    const back = destination != null && destination < entry;
+    entry = destination ?? ++nextEntry;
+    if (destination == null) history.replaceState({ ...history.state, silviaEntry: entry }, "");
+    renderRoute(true, back, destination == null ? undefined : scrollByEntry.get(entry));
+  });
   renderMenu();
   renderRoute();
 })();

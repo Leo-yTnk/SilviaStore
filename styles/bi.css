@@ -8,11 +8,15 @@
 .nav-link { justify-content: flex-start; text-align: start; min-height: 2.25rem; padding: .42rem .7rem; gap: .6rem; }
 .nav-link span { line-height: 1.2; }
 #nav-toggle { align-self: flex-start; }
-.nav-compact .sidebar { align-items: center; padding-inline: .35rem; }
-.nav-compact .brand > :nth-child(2), .nav-compact .nav-group p, .nav-compact .nav-link span,
-.nav-compact #nav-toggle span, .nav-compact #theme-toggle span { display: none; }
+.nav-compact .sidebar { align-items: center; }
+.nav-compact .brand > :nth-child(2), .nav-compact #nav-toggle span, .nav-compact #theme-toggle span { display: none; }
+@media (min-width: 761px) {
+  .nav-group p, .nav-link span { transition: opacity var(--motion-duration-fast) var(--motion-ease-enter); }
+  .nav-compact :is(.nav-group p, .nav-link span) { opacity: 0; }
+  .nav-link > .icon { flex-shrink: 0; }
+}
 .nav-compact .primary-nav { width: 100%; }
-.nav-compact .nav-link { justify-content: center; font-size: 1rem; }
+.nav-compact .nav-link { gap: 0; }
 .nav-compact #nav-toggle, .nav-compact #theme-toggle { align-self: center; justify-content: center; width: 2.85rem; padding-inline: .1rem; }
 .nav-compact #account-signout { padding-inline: .4rem; }
 #account-status { overflow-wrap: anywhere; }
@@ -48,6 +52,7 @@
 .bi-plot { display: block; width: 100%; min-width: 0; height: clamp(12rem, 25vw, 18rem); }
 .bi-chart-scroll { overflow-x: auto; }
 .bi-plot .guide { stroke: var(--border); stroke-width: 1; }
+.bi-crosshair { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 4; pointer-events: none; }
 .bi-plot text { fill: var(--muted); font: 13px var(--font); font-variant-numeric: tabular-nums; }
 .bi-plot .series { fill: none; stroke: var(--chart-fill); stroke-width: 2.4; vector-effect: non-scaling-stroke; }
 .bi-plot .series.previous { stroke: var(--muted); stroke-dasharray: 5 4; }
@@ -62,10 +67,10 @@
 .bi-bars { margin: 0; padding: 0; list-style: none; display: grid; gap: .65rem; }
 .bi-bars li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .25rem .5rem; font-size: .81rem; }
 .bi-bars li > span { overflow-wrap: anywhere; }
-.bi-bars meter, progress { width: 100%; height: .65rem; grid-column: 1 / -1; border: 0; accent-color: var(--accent); }
-.bi-bars meter::-webkit-meter-optimum-value { background: var(--chart-fill); border-radius: 2rem; }
-.bi-bars meter::-webkit-meter-bar { background: var(--surface-raised); border: 0; border-radius: 2rem; }
-.bi-bars meter::-moz-meter-bar { background: var(--chart-fill); border-radius: 2rem; }
+progress { width: 100%; height: .65rem; border: 0; accent-color: var(--accent); }
+.bi-bar-track, .bi-bar-fill { display: block; height: .65rem; border-radius: 2rem; }
+.bi-bar-track { grid-column: 1 / -1; background: var(--surface-raised); overflow: hidden; }
+.bi-bar-fill { background: var(--chart-fill); transform-origin: left; }
 .bi-heat th, .bi-heat td { padding: .25rem; text-align: center; font-size: .7rem; }
 .bi-heat td { background: var(--surface-raised); }
 .bi-heat [data-heat="1"] { background: var(--tile-default); }
@@ -96,8 +101,10 @@
 .bi-stack > select, .bi-stack > label:has(input[type=month]) { width: fit-content; }
 .empty-start .button { margin-top: 1rem; }
 .bi-view .error { color: var(--danger); }
-button:hover, .button:hover { background: var(--surface-hover); }
-.primary:hover { background: var(--accent-hover); }
+@media (hover: hover) and (pointer: fine) {
+  button:hover, .button:hover { background: var(--surface-hover); }
+  .primary:hover { background: var(--accent-hover); }
+}
 button:disabled { opacity: .6; cursor: default; }
 @media (min-width: 761px) and (max-width: 1050px) {
   .app-shell { grid-template-columns: 13.4rem minmax(0, 1fr); }
@@ -111,14 +118,14 @@ button:disabled { opacity: .6; cursor: default; }
     position: absolute; inset: calc(100% - 1px) .5rem auto; width: auto; z-index: 4;
     max-height: min(75dvh, 34rem); padding: .6rem; background: var(--navigation);
     visibility: hidden; pointer-events: none; opacity: 0;
-    transform: translateY(calc(-1 * var(--motion-distance-sm)));
+    transform: translateX(calc(-1 * var(--motion-distance-md)));
     transition:
       opacity var(--motion-duration-control) var(--motion-ease-standard),
       transform var(--motion-duration-structure) var(--motion-ease-enter),
       visibility 0s linear var(--motion-duration-structure);
   }
   .primary-nav.mobile-open {
-    visibility: visible; pointer-events: auto; opacity: 1; transform: translateY(0);
+    visibility: visible; pointer-events: auto; opacity: 1; transform: translateX(0);
     transition-delay: 0s;
   }
   @media (prefers-reduced-motion: reduce) {

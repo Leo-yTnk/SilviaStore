@@ -181,65 +181,26 @@ A Apple descreve materiais e Liquid Glass em seus próprios sistemas, mas a Silv
 - blur não é animado com movimento reduzido;
 - o efeito não substitui hierarquia, borda ou foco.
 
-## 9. Tokens propostos para a SilviaStore
+## 9. Tokens e implementação da SilviaStore
 
-O contrato abaixo inclui valores de referência. Os tokens adotados ficam em `styles/system.css`. Adicione os demais quando houver um componente que precise deles.
+| Família | Tokens |
+| --- | --- |
+| Duração | Instant 80 ms · Micro 120 ms · Fast 180 ms · Standard 250 ms · Layout 350 ms · Transition 450 ms · Complex 550 ms |
+| Sequência | Intervalo de 25 ms. Reservado para grupos curtos com uma ordem de leitura relevante. |
+| Distância | 4, 8 e 16 px para feedback, revelação e entrada. |
+| Escala | 0,96 em controles, 0,97 em atalhos interativos e 0,98 como referência para modais futuros. |
 
-```css
-:root {
-  /* Durações temporizadas */
-  --motion-duration-instant: 0ms;
-  --motion-duration-fast: 120ms;
-  --motion-duration-control: 180ms;
-  --motion-duration-state: 240ms;
-  --motion-duration-structure: 320ms;
+Os tokens ficam em [styles/motion.css](../styles/motion.css) e [src/motion.mjs](../src/motion.mjs). Os testes conferem a correspondência das durações. São valores da SilviaStore para a web.
 
-  /* Curvas temporizadas, não springs físicas */
-  --motion-ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
-  --motion-ease-exit: cubic-bezier(0.7, 0, 0.84, 0);
-  --motion-ease-standard: cubic-bezier(0.65, 0, 0.35, 1);
+- **Curvas CSS** governam feedback, seleção e largura da sidebar. **WAAPI** controla a revelação e os painéis de altura dinâmica. Ambos dispõem de uma atualização imediata quando o movimento está reduzido.
+- **Molas físicas** usam solução contínua com massa unitária e parâmetros de rigidez e amortecimento, demonstrados no Motion Lab. A troca de destino parte da posição e da velocidade amostradas. Os componentes comerciais usam as curvas e interpolações temporizadas em que a velocidade inicial é irrelevante.
+- **Navegação** preserva o shell e realça a seleção com um elemento persistente. Em telas estreitas, o backdrop, o botão e Escape fecham o menu. O conteúdo fechado fica inerte e o histórico restaura posição de rolagem.
+- **Painéis expansíveis** preservam a semântica de `details`. A animação leva a altura real do ponto interrompido ao novo destino. O conteúdo em saída perde a capacidade de receber foco imediatamente.
+- **BI** preserva a identidade dos KPIs, mantém o valor real acessível e anima apenas a apresentação. A linha e a área só interpolam com mesma métrica, escala e datas. Rankings usam identidades de produto ou categoria, com FLIP limitado a linhas visíveis e pequenos deslocamentos.
+- **Processamento** acompanha leitura local de arquivo, persistência, autenticação e solicitação do diagnóstico. A interface mostra o texto correspondente ao estado atual, com opção de cancelar o diagnóstico. O resultado Gemini é mostrado depois da validação da resposta.
+- **Movimento reduzido** elimina deslocamento, elasticidade e duração visual. Estados, texto, foco e informação comercial seguem disponíveis.
 
-  /* Distâncias e escalas máximas usuais */
-  --motion-distance-xs: 4px;
-  --motion-distance-sm: 8px;
-  --motion-distance-md: 16px;
-  --motion-press-scale: 0.985;
-
-  /* Coreografia */
-  --motion-stagger-step: 30ms;
-  --motion-stagger-cap: 120ms;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  :root {
-    --motion-duration-fast: 0ms;
-    --motion-duration-control: 0ms;
-    --motion-duration-state: 80ms;
-    --motion-duration-structure: 80ms;
-    --motion-distance-xs: 0px;
-    --motion-distance-sm: 0px;
-    --motion-distance-md: 0px;
-    --motion-press-scale: 1;
-    --motion-stagger-step: 0ms;
-    --motion-stagger-cap: 0ms;
-  }
-}
-```
-
-Convenção de implementação:
-
-- tokens globais em `styles/system.css`;
-- utilidades ou padrões compartilhados em um módulo de motion dedicado somente se reduzirem duplicação real;
-- estados específicos próximos ao componente;
-- JavaScript apenas para gesto, spring real, coordenação, interrupção avançada ou API que CSS não resolva com clareza.
-
-### Padrões aplicados
-
-- **Navegação móvel:** o menu percorre 8 px a partir do cabeçalho, com opacidade e transformação reversíveis por CSS. Ao fechar, `inert` retira os links da navegação imediatamente. O foco retorna ao acionador quando ainda está no menu.
-- **Controles, abas e filtros:** feedback de pressão e transições breves de cor acompanham o estado nativo. As áreas expansíveis conservam a semântica de `details` e mudam a cor do acionador.
-- **Navegação, Vendas, importação, diagnóstico e MFA:** o cabeçalho ou o conteúdo recém-revelado recebe um fade discreto. Fechar ou navegar oculta o conteúdo imediatamente. Gráficos, números e tabelas são atualizados diretamente.
-- **Movimento reduzido:** os padrões aplicados usam 0 ms, deslocamento zero e escala 1. A regra vale também quando a preferência muda durante a sessão.
-- **Técnica:** as transições são temporizadas. Os fluxos atuais são acionados por controles discretos e dispensam simulação de mola ou transições avançadas de elementos compartilhados.
+Veja a [checklist dos 124 itens](motion-checklist.md) e o [relatório de validação](motion-validation.md) para saber quais fluxos foram testados e quais permanecem pendentes. O Motion Lab é acessível localmente em [127.0.0.1:4173/motion-lab.html](http://127.0.0.1:4173/motion-lab.html).
 
 ## 10. Acessibilidade
 

@@ -9,8 +9,9 @@
   <title>Visão geral · Loja Silvia</title>
   <script src="src/theme.js"></script>
   <link rel="stylesheet" href="styles/system.css">
+  <link rel="stylesheet" href="styles/motion.css">
   <link rel="stylesheet" href="styles/sales.css">
-  <script src="src/shell.js" defer></script>
+  <script type="module" src="src/shell.js"></script>
   <script type="module" src="src/sales.js"></script>
   <script type="module" src="src/dashboard.mjs"></script>
   <link rel="stylesheet" href="styles/bi.css">
@@ -83,6 +84,7 @@
           </div>
           <div class="actions">
             <button class="button" id="gemini-generate" type="button" disabled>Gerar diagnóstico</button>
+            <button class="button" id="gemini-cancel" type="button" hidden>Cancelar diagnóstico</button>
             <a class="button primary" href="#dados"><svg class="icon" aria-hidden="true"><use href="#i-upload"></use></svg> Importar dados</a>
           </div>
         </header>

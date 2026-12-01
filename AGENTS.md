@@ -16,6 +16,8 @@ Este arquivo se aplica a todo o repositório.
 - Mudanças amplas de motion devem seguir rollout progressivo, com fallback sem animação e critérios de aceitação do manual. Não faça uma implantação global não mensurada em uma única alteração.
 - Para implementar o sistema em toda a aplicação, use [`docs/prompts/implement-motion-design.md`](docs/prompts/implement-motion-design.md) como roteiro, adaptando-o ao escopo autorizado.
 
+- Mantenha a [checklist dos 124 itens](docs/motion-checklist.md), o catálogo do Motion Lab e o [relatório de validação](docs/motion-validation.md) sincronizados ao mudar uma interação. Registre quais cenários e navegadores foram efetivamente exercitados.
+
 ## Validação do repositório
 
 - Execute `node --test` para a suíte automatizada.
