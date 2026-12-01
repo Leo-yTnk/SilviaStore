@@ -23,6 +23,9 @@
   let compact = false;
 
   function renderMenu(expanded = !mobile.matches && !compact) {
+    const closedOnMobile = mobile.matches && !expanded;
+    if (closedOnMobile && nav.contains(document.activeElement)) toggle.focus();
+    nav.inert = closedOnMobile;
     shell.classList.toggle("nav-compact", !mobile.matches && !expanded);
     nav.classList.toggle("mobile-open", mobile.matches && expanded);
     toggle.setAttribute("aria-expanded", String(expanded));

@@ -117,7 +117,7 @@
           <section class="panel bi-diagnostic" id="diagnostic" aria-labelledby="gemini-title">
             <div class="spread"><div><h2 id="gemini-title">Diagnóstico inteligente</h2><p class="muted subtitle">Análise do período com o Gemini, usando indicadores agregados.</p></div></div>
             <p class="muted subtitle" id="gemini-status" role="status">Importe dados válidos no período para gerar o diagnóstico.</p>
-            <div id="gemini-result" hidden></div>
+            <div id="gemini-result" class="motion-reveal" hidden></div>
           </section>
           <section aria-labelledby="bi-commercial-title"><h2 id="bi-commercial-title">Desempenho comercial</h2>
             <div id="bi-commercial" class="bi-grid"></div>
@@ -145,7 +145,7 @@
         <section class="panel bi-stack">
           <div class="spread"><h2>Importar arquivo</h2><label class="file-button button primary">Selecionar CSV ou XML<input type="file" id="bi-file" accept=".csv,.tsv,.txt,.xml,text/csv,application/xml"></label></div>
           <p class="muted" id="import-status" role="status">Selecione um CSV ou o XML processado de uma NF-e e confira a prévia.</p>
-          <div id="import-preview" class="bi-stack" hidden>
+          <div id="import-preview" class="bi-stack motion-reveal" hidden>
             <label>Tipo de relatório<select id="import-kind"></select></label>
             <details id="mapping-details"><summary>Mapeamento de colunas</summary><div id="import-mapping" class="bi-form-grid"></div></details>
             <p id="import-info" class="muted" role="status"></p>
@@ -192,7 +192,7 @@
         <button class="primary" id="browse" type="button"><svg class="icon " aria-hidden="true"><use href="#i-upload"></use></svg> Importar CSV</button>
       </div>
     </div>
-    <p id="notice" class="muted" role="status" aria-live="polite" hidden></p>
+    <p id="notice" class="muted motion-reveal" role="status" aria-live="polite" hidden></p>
   </section>
   <nav class="segmented sales-sections" id="sections" aria-label="Seções de vendas" hidden>
     <a href="#vendas" aria-current="location">Resumo</a>
@@ -208,7 +208,7 @@
     </div>
   </section>
   <p id="demo-flag" class="demo-flag" hidden>Modo exemplo · Os valores exibidos são fictícios.</p>
-  <div id="dashboard" class="dashboard" tabindex="-1" hidden>
+  <div id="dashboard" class="dashboard motion-reveal" tabindex="-1" hidden>
     <div class="panel filters-panel">
       <fieldset id="filters"><legend class="muted">Meios de pagamento</legend></fieldset>
     </div>

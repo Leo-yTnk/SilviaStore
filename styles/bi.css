@@ -106,8 +106,24 @@ button:disabled { opacity: .6; cursor: default; }
 @media (max-width: 760px) {
   .sidebar { position: relative; grid-template-columns: minmax(0, 1fr) auto auto; padding: .7rem .85rem; }
   #nav-toggle { align-self: center; }
-  .primary-nav { display: none; position: absolute; inset: calc(100% - 1px) .5rem auto; width: auto; z-index: 4; max-height: min(75dvh, 34rem); padding: .6rem; background: var(--navigation); }
-  .primary-nav.mobile-open { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); align-items: start; }
+  .primary-nav {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start;
+    position: absolute; inset: calc(100% - 1px) .5rem auto; width: auto; z-index: 4;
+    max-height: min(75dvh, 34rem); padding: .6rem; background: var(--navigation);
+    visibility: hidden; pointer-events: none; opacity: 0;
+    transform: translateY(calc(-1 * var(--motion-distance-sm)));
+    transition:
+      opacity var(--motion-duration-control) var(--motion-ease-standard),
+      transform var(--motion-duration-structure) var(--motion-ease-enter),
+      visibility 0s linear var(--motion-duration-structure);
+  }
+  .primary-nav.mobile-open {
+    visibility: visible; pointer-events: auto; opacity: 1; transform: translateY(0);
+    transition-delay: 0s;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .primary-nav, .primary-nav.mobile-open { transition: none; }
+  }
   .theme-toggle span { display: none; }
   .theme-toggle { width: 2.75rem; padding: 0; justify-content: center; }
   .account-tools { grid-column: 1 / -1; }

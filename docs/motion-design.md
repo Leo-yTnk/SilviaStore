@@ -183,7 +183,7 @@ A Apple descreve materiais e Liquid Glass em seus próprios sistemas, mas a Silv
 
 ## 9. Tokens propostos para a SilviaStore
 
-Os tokens abaixo são um contrato inicial, não uma implementação nesta alteração.
+O contrato abaixo inclui valores de referência. Os tokens adotados ficam em `styles/system.css`. Adicione os demais quando houver um componente que precise deles.
 
 ```css
 :root {
@@ -226,12 +226,20 @@ Os tokens abaixo são um contrato inicial, não uma implementação nesta altera
 }
 ```
 
-Convenção futura proposta:
+Convenção de implementação:
 
 - tokens globais em `styles/system.css`;
 - utilidades ou padrões compartilhados em um módulo de motion dedicado somente se reduzirem duplicação real;
 - estados específicos próximos ao componente;
 - JavaScript apenas para gesto, spring real, coordenação, interrupção avançada ou API que CSS não resolva com clareza.
+
+### Padrões aplicados
+
+- **Navegação móvel:** o menu percorre 8 px a partir do cabeçalho, com opacidade e transformação reversíveis por CSS. Ao fechar, `inert` retira os links da navegação imediatamente. O foco retorna ao acionador quando ainda está no menu.
+- **Controles, abas e filtros:** feedback de pressão e transições breves de cor acompanham o estado nativo. As áreas expansíveis conservam a semântica de `details` e mudam a cor do acionador.
+- **Navegação, Vendas, importação, diagnóstico e MFA:** o cabeçalho ou o conteúdo recém-revelado recebe um fade discreto. Fechar ou navegar oculta o conteúdo imediatamente. Gráficos, números e tabelas são atualizados diretamente.
+- **Movimento reduzido:** os padrões aplicados usam 0 ms, deslocamento zero e escala 1. A regra vale também quando a preferência muda durante a sessão.
+- **Técnica:** as transições são temporizadas. Os fluxos atuais são acionados por controles discretos e dispensam simulação de mola ou transições avançadas de elementos compartilhados.
 
 ## 10. Acessibilidade
 
