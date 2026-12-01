@@ -1,0 +1,10 @@
+.lab { display: grid; gap: 1rem; max-width: 60rem; }
+.lab h1 { font-size: clamp(2rem, 6vw, 3.5rem); }
+.lab-stack { display: grid; gap: .85rem; }
+.lab-settings { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; }
+.lab label { width: fit-content; display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.lab select, .lab input[type=search] { max-width: 100%; }
+.lab-track { position: relative; height: 1.2rem; margin-inline: .65rem; border-radius: 2rem; background: var(--surface-raised); }
+.lab-dot { position: absolute; left: 12%; width: 1.2rem; height: 1.2rem; border-radius: 50%; background: var(--accent); translate: -50% 0; }
+.lab-example { padding: .85rem; border-radius: var(--radius-md); background: var(--tile-default); transform-origin: left; width: fit-content; }
+.lab .actions { display: flex; flex-wrap: wrap; gap: .4rem; }

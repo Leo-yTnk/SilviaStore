@@ -1,11 +1,12 @@
 import "./data-view.mjs";
+import { reveal } from "./motion.mjs";
 import { showGoals } from "./goals-view.mjs";
 import { updateDiagnosis } from "./diagnosis-view.mjs";
 import { formatDay } from "./csv.mjs";
 import { abc, breakdown, comparePeriod, difference, groups, isoDay, metrics, operatingDays, periodFor,
   receivableDays, receiptTrends, report, todaySP, trends } from "./metrics.mjs";
 import { store } from "./bi-store.mjs";
-import { $, bars, dateTime, el, empty, heatmap, kpi, panel, rangeText, table, timeChart, valueOf } from "./bi-ui.mjs";
+import { $, bars, dateTime, el, empty, heatmap, kpi, panel, rangeText, replaceRankPanels, replaceTrend, table, timeChart, updateKpis, valueOf } from "./bi-ui.mjs";
 
 const periodInput = $("bi-period");
 const today = todaySP();
@@ -13,6 +14,7 @@ $("bi-from").value = isoDay(today - 29);
 $("bi-to").value = isoDay(today);
 let trendManuallyChosen = false;
 let current, previous;
+let reportInputs;
 
 function changeOf(key) {
   return difference(current.values[key], previous?.values[key] ?? null);
@@ -21,7 +23,7 @@ function changeOf(key) {
 const unavailable = "Dados insuficientes para esta análise no período.";
 function rank(rows, key, type, ordered = true, limit = 8) {
   if (!rows.length || rows.some(row => row[key] === null)) return empty(unavailable);
-  const data = rows.map(row => ({ label: row.label, value: row[key] }));
+  const data = rows.map(row => ({ key: row.key, label: row.label, value: row[key] }));
   if (ordered) data.sort((a, b) => b.value - a.value);
   return bars(data.slice(0, limit), type, unavailable);
 }
@@ -46,8 +48,8 @@ function renderTrend() {
   $("bi-trend-caption").textContent = bucket === "day" && days > 366 ?
     "Intervalo maior que 366 dias. Agrupe por semana ou mês." :
     "Valores importados. As lacunas indicam datas sem registros válidos.";
-  $("bi-trend").replaceChildren(bucket === "day" && days > 366 ? empty("Selecione um agrupamento mais amplo.") :
-    timeChart(trends(current, previous, metric, bucket), metrics[metric][1], bucket));
+  replaceTrend($("bi-trend"), bucket === "day" && days > 366 ? empty("Selecione um agrupamento mais amplo.") :
+    timeChart(trends(current, previous, metric, bucket), metrics[metric][1], bucket), metric);
 }
 
 function showCommercial(views, keys) {
@@ -68,7 +70,7 @@ function showCommercial(views, keys) {
     panel("Movimento por dia e horário", movement, true));
   dimensions.append(el("summary", "Distribuição dos cupons e horários de movimento"), charts);
   dimensions.open = $("bi-commercial").querySelector("details")?.open ?? false;
-  $("bi-commercial").replaceChildren(metricGroup(keys),
+  replaceRankPanels($("bi-commercial"), metricGroup(keys),
     panel("Mais vendidos por quantidade", rank(products, "units", "number")),
     panel("Produtos por faturamento", rank(products, "revenue", "money")),
     panel("Faturamento por categoria", rank(views.categories, "revenue", "money"), true),
@@ -84,7 +86,7 @@ function showFinance(views, paymentDays) {
   const bucket = autoBucket(current.range);
   schedule.append(timeChart(receiptTrends(paymentDays, current.range, bucket), "money", bucket, ["Previsto", "Confirmado"]),
     el("p", "A evolução considera os valores disponíveis. Na tabela, a diferença exige previsão e confirmação para os mesmos grupos.", "muted"), receipts);
-  $("bi-financial").replaceChildren(
+  replaceRankPanels($("bi-financial"),
     metricGroup(["paymentGross", "net", "fee", "feeRate"]),
     panel("Bruto por meio de pagamento", rank(views.byMethod, "value", "money")),
     panel("Taxas por operadora ou meio", rank(views.byFee, "value", "money")),
@@ -107,7 +109,7 @@ function showProfit(views) {
   if (current.values.profit !== null && current.values.contributionValue !== null) composition.splice(2, 0, {
     label: "Despesas variáveis", value: current.values.profit - current.values.contributionValue
   });
-  $("bi-profit").replaceChildren(
+  replaceRankPanels($("bi-profit"),
     ...["profit", "productivity"].map(group => {
       const node = metricGroup(Object.keys(metrics).filter(key => metrics[key][2] === group));
       const title = el("h3", groups[group], "bi-wide");
@@ -170,14 +172,15 @@ function refresh() {
   const custom = periodInput.value === "custom";
   for (const node of document.querySelectorAll("[data-custom]")) node.hidden = !custom;
   const range = periodFor(periodInput.value, dated, $("bi-from").value, $("bi-to").value);
-  const data = store.data();
   const active = store.state.batches.filter(batch => !batch.reversed);
   const last = active.at(-1);
   $("bi-update").textContent = last ? "Última importação ativa · " + dateTime(last.created) : "Nenhuma importação confirmada";
+  const wasEmpty = $("bi-report").hidden;
   $("bi-empty").hidden = !!last;
   $("bi-report").hidden = !range || !last;
   if (!range) {
     current = null;
+    reportInputs = null;
     $("bi-range").textContent = "Informe um intervalo válido de até dez anos.";
     $("finance-detail").replaceChildren(empty("Selecione um período válido na Visão geral."));
     $("finance-period").textContent = "";
@@ -187,6 +190,17 @@ function refresh() {
   const comparison = comparePeriod(range, $("bi-comparison").value);
   $("bi-range").textContent = rangeText(range) + (comparison ? " · Comparativo " + rangeText(comparison) : "") + " · Horário de Brasília";
   const weekdays = store.state.weekdays;
+  const selection = JSON.stringify([dated, range, comparison]);
+  const sameReport = reportInputs?.selection === selection && reportInputs.batches === store.state.batches &&
+    reportInputs.weekdays === weekdays;
+  if (sameReport && reportInputs.goals === store.state.goals) return;
+  const data = store.data();
+  reportInputs = { selection, batches: store.state.batches, weekdays, goals: store.state.goals };
+  if (sameReport) {
+    const goal = showGoals(range, data, dated);
+    showAlerts(breakdown(current), receivableDays(data, range), goal);
+    return;
+  }
   const elapsedDays = selected => operatingDays({ start: selected.start, end: Math.min(selected.end, dated) }, weekdays);
   current = report(data, range, elapsedDays(range));
   previous = comparison ? report(data, comparison, elapsedDays(comparison)) : null;
@@ -194,8 +208,7 @@ function refresh() {
   if (!trendManuallyChosen) trendMetric.value = current.values.gross === null && current.values.paymentGross !== null ? "paymentGross" : "gross";
   const primary = ["gross", "revenue", "coupons", "ticket", "ipc"];
   if (!current.items.length && current.values.paymentGross !== null) primary[0] = "paymentGross";
-  $("bi-kpis").replaceChildren(...primary.map((key, i) =>
-    kpi(key, current.values[key], previous ? previous.values[key] : undefined, i === 0)));
+  updateKpis($("bi-kpis"), primary, current.values, previous?.values);
   renderTrend();
   const views = breakdown(current);
   const paymentDays = receivableDays(data, range);
@@ -205,11 +218,12 @@ function refresh() {
   const goal = showGoals(range, data, dated);
   showAlerts(views, paymentDays, goal);
   updateDiagnosis({ current, previous });
+  if (wasEmpty && !$("bi-report").hidden) reveal($("bi-kpis"));
 }
 
 for (const id of ["bi-period", "bi-comparison", "bi-from", "bi-to"]) $(id).addEventListener("change", refresh);
 $("bi-trend-metric").addEventListener("change", () => { trendManuallyChosen = true; renderTrend(); });
 $("bi-granularity").addEventListener("change", renderTrend);
 document.addEventListener("bi-updated", refresh);
-matchMedia("(max-width: 540px)").addEventListener("change", refresh);
+matchMedia("(max-width: 540px)").addEventListener("change", renderTrend);
 refresh();

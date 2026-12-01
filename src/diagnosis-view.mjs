@@ -2,9 +2,11 @@ import { priorities, sections, validateDiagnosis } from "./diagnosis-contract.mj
 import { metrics } from "./metrics.mjs";
 import { $, el, empty, rangeText, valueOf } from "./bi-ui.mjs";
 import { store } from "./bi-store.mjs";
+import { reveal, setBusy } from "./motion.mjs";
 
 const button = $("gemini-generate");
 const status = $("gemini-status");
+const cancel = $("gemini-cancel");
 const cloud = !!document.querySelector('meta[name="silvia-runtime"][content="cloudflare"]');
 const server = cloud || location.origin === "http://127.0.0.1:4173";
 let controller, selected, signature, loaded;
@@ -121,6 +123,7 @@ export function updateDiagnosis(selection) {
   signature = next;
   controller?.abort();
   controller = null;
+  cancel.hidden = true;
   loaded = null;
   selected = selection ? { input, range: rangeText(selection.current.range) } : null;
   const available = input && Object.entries(input.current).some(([key, value]) => key !== "lowStock" && value !== null);
@@ -132,13 +135,22 @@ export function updateDiagnosis(selection) {
   renderIntelligence();
 }
 
+cancel.addEventListener("click", () => {
+  controller?.abort();
+  controller = null;
+  button.disabled = false;
+  button.focus();
+  cancel.hidden = true;
+  setBusy(status, "Geração do diagnóstico cancelada.");
+});
 button.addEventListener("click", async () => {
   if (!selected || controller) return;
   const request = new AbortController();
   const { input, range } = selected;
   controller = request;
   button.disabled = true;
-  status.textContent = "Gerando diagnóstico…";
+  cancel.hidden = false;
+  setBusy(status, "Gerando diagnóstico.", true);
   $("diagnostic").scrollIntoView({ block: "nearest" });
   try {
     const response = await fetch("./api/gemini-summary", {
@@ -153,7 +165,8 @@ button.addEventListener("click", async () => {
     if (controller !== request) return;
     const diagnosis = response.ok ? validateDiagnosis(payload?.diagnosis, input) : null;
     if (!diagnosis) {
-      status.textContent = payload?.error || "Não foi possível gerar um diagnóstico válido.";
+      setBusy(status, payload?.error || "Não foi possível gerar um diagnóstico válido.");
+      reveal(status);
       return;
     }
     loaded = { diagnosis, input, range };
@@ -165,11 +178,16 @@ button.addEventListener("click", async () => {
     status.textContent = range + " · Gerado com indicadores agregados do período.";
     renderIntelligence();
   } catch {
-    if (controller === request) status.textContent = "Falha de conexão. Tente novamente.";
+    if (controller === request) {
+      setBusy(status, "Falha de conexão. Tente novamente.");
+      reveal(status);
+    }
   } finally {
     if (controller === request) {
       controller = null;
       button.disabled = false;
+      if (document.activeElement === cancel) button.focus();
+      cancel.hidden = true;
     }
   }
 });

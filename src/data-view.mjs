@@ -2,15 +2,18 @@ import { formatDay } from "./csv.mjs";
 import { autoMapping, fieldNames, normalizeRows, profiles, readImport, validateBatch } from "./imports.mjs";
 import { store } from "./bi-store.mjs";
 import { $, dateTime, el, empty, table, valueOf } from "./bi-ui.mjs";
+import { reveal, setBusy } from "./motion.mjs";
 
 const profileSelect = $("import-kind");
 for (const [kind, profile] of Object.entries(profiles)) profileSelect.add(new Option(profile.label, kind));
 let pending;
 let sequence = 0;
 
-function flash(message, error = false) {
-  $("import-status").textContent = message;
-  $("import-status").classList.toggle("error", error);
+function flash(message, error = false, busy = false) {
+  const status = $("import-status");
+  setBusy(status, message, busy);
+  status.classList.toggle("error", error);
+  reveal(status);
 }
 
 function selectedKind() { return profileSelect.value; }
@@ -116,7 +119,7 @@ $("bi-file").addEventListener("change", async event => {
   event.target.value = "";
   const version = ++sequence;
   hidePreview();
-  flash("Lendo o arquivo localmente…");
+  flash("Lendo o arquivo localmente.", false, true);
   try {
     const detected = await readImport(file);
     if (version !== sequence) return;
@@ -140,6 +143,7 @@ $("import-confirm").addEventListener("click", async () => {
   const current = pending;
   const kind = selectedKind();
   const button = $("import-confirm");
+  flash("Validando os registros e salvando o lote.", false, true);
   const fileInput = $("bi-file");
   button.disabled = fileInput.disabled = profileSelect.disabled = $("import-cancel").disabled = true;
   for (const select of $("import-mapping").querySelectorAll("select")) select.disabled = true;

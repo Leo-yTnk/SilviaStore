@@ -49,7 +49,7 @@ createServer(async (request, response) => {
   const path = request.url.split("?", 1)[0];
   if (path === "/api/gemini-summary") return summarize(request, response);
   const asset = path === "/" ? "/index.html" : path;
-  const allowed = asset === "/index.html" || /^\/(?:src\/[\w-]+\.m?js|styles\/[\w-]+\.css|assets\/fonts\/[\w-]+\.woff2)$/.test(asset);
+  const allowed = asset === "/index.html" || asset === "/motion-lab.html" || /^\/(?:src\/[\w-]+\.m?js|styles\/[\w-]+\.css|assets\/fonts\/[\w-]+\.woff2)$/.test(asset);
   if (!allowed || !["GET", "HEAD"].includes(request.method)) {
     return json(response, 404, { error: "Página não encontrada." });
   }

@@ -9,7 +9,9 @@
   padding: var(--space-1); background: var(--navigation); border: 1px solid var(--border); border-radius: var(--radius-md);
 }
 .segmented a { padding: .55rem .8rem; border-radius: var(--radius-sm); white-space: nowrap; color: var(--muted); font-size: .875rem; font-weight: 650; }
-.segmented a:hover { background: var(--surface); color: var(--text); }
+@media (hover: hover) and (pointer: fine) {
+  .segmented a:hover { background: var(--surface); color: var(--text); }
+}
 .segmented a[aria-current] { background: var(--surface-raised); color: var(--text); }
 .empty-start { min-height: 19rem; display: grid; place-items: center; text-align: center; padding: var(--space-6) var(--space-4); }
 .empty-start p { max-width: 47ch; margin: var(--space-2) auto 0; }

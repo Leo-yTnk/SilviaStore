@@ -2,6 +2,7 @@ import { cents, formatDay } from "./csv.mjs";
 import { goalKeys, metrics, monthKey, monthRange, monthlyProjection, periodFor, report, todaySP } from "./metrics.mjs";
 import { store } from "./bi-store.mjs";
 import { $, el, table, valueOf } from "./bi-ui.mjs";
+import { duration, play } from "./motion.mjs";
 
 const monthInput = $("goal-month");
 monthInput.value = monthKey(todaySP());
@@ -91,6 +92,9 @@ export function showGoals(range, data, today) {
   const first = data.items.reduce((lowest, row) => Math.min(lowest, row.day), Infinity);
   const projection = monthKey(today) === month ? monthlyProjection(report(data, projectedRange).values.revenue,
     monthSpan, today, weekdays, first === Infinity ? null : first) : null;
+  const chart = $("bi-goals");
+  const oldFills = new Map([...chart.querySelectorAll("[data-goal]")].filter(node => node.getClientRects().length)
+    .map(node => [node.dataset.goal, getComputedStyle(node).transform]));
   const rows = goalKeys.filter(key => Object.hasOwn(limits, key)).map(key => {
     const [title, kind] = metrics[key];
     const value = current[key];
@@ -100,12 +104,25 @@ export function showGoals(range, data, today) {
       const bar = el("progress");
       bar.value = Math.min(1, Math.max(0, value / target));
       bar.setAttribute("aria-label", title + " · " + valueOf(value / target, "percent"));
-      progress.append(el("span", valueOf(value / target, "percent")), bar);
+      bar.className = "motion-visually-hidden";
+      const track = el("span", null, "bi-bar-track");
+      const fill = el("span", null, "bi-bar-fill");
+      track.setAttribute("aria-hidden", "true");
+      fill.dataset.goal = month + ":" + key;
+      fill.style.transform = "scaleX(" + bar.value + ")";
+      track.append(fill);
+      progress.append(el("span", valueOf(value / target, "percent")), bar, track);
     } else progress.append("Dados insuficientes");
     return [title, valueOf(value, kind), valueOf(target, kind), progress,
       valueOf(value === null ? null : Math.max(0, target - value), kind)];
   });
   $("bi-goals").replaceChildren(table(["Indicador", "Realizado", "Meta", "Atingimento", "Restante"], rows, "Nenhuma meta cadastrada para este mês."));
+  const shifts = [...chart.querySelectorAll("[data-goal]")].map(node => ({
+    node, previous: oldFills.get(node.dataset.goal), next: getComputedStyle(node).transform
+  }));
+  for (const { node, previous, next } of shifts) {
+    if (previous && previous !== next) play(node, [{ transform: previous }, { transform: next }], { duration: duration.fast });
+  }
   if (projection) $("bi-goals").append(el("p", "Fechamento estimado com base no mês até hoje: " +
     valueOf(projection.value, "money") + " · " + projection.through + " dia(s) previstos transcorridos e " +
     projection.remaining + " restante(s), pelo calendário configurado.", "muted subtitle"));
