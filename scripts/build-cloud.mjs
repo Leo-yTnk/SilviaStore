@@ -10,7 +10,7 @@ const assets = [
   "src/theme.js", "src/shell.js", "src/sales.js", "src/login.js", "src/account.js",
   "src/csv.mjs", "src/imports.mjs", "src/bi-store.mjs", "src/metrics.mjs", "src/bi-ui.mjs",
   "src/data-view.mjs", "src/goals-view.mjs", "src/diagnosis-contract.mjs", "src/diagnosis-view.mjs", "src/dashboard.mjs",
-  "src/motion.mjs", "styles/motion.css",
+  "src/motion.mjs", "styles/motion.css", "styles/select.css",
   "styles/bi.css", "styles/system.css", "styles/fonts.css", "styles/sales.css", "styles/login.css",
   "assets/fonts/inter-latin.woff2", "assets/fonts/inter-tight-latin.woff2",
   "assets/fonts/inter-OFL.txt", "assets/fonts/inter-tight-OFL.txt"

@@ -159,6 +159,8 @@ test("protege páginas, dados e Gemini com lista de acesso e MFA", async t => {
   await t.test("sessão AAL2 abre a home e revogação bloqueia os recursos", async () => {
     const home = await send("/", { token: strong });
     assert.equal(await home.text(), "/index.html");
+    const selectStyles = await send("/styles/select.css", { token: strong });
+    assert.equal(await selectStyles.text(), "/styles/select.css");
     assert.equal(home.headers.get("Cache-Control"), "private, no-store");
     assert.equal((await send("/src/dashboard.mjs", { token: strong })).status, 200);
     assert.equal((await send("/src/dashboard.mjs")).status, 401);

@@ -66,6 +66,9 @@ try {
   await waitFor(() => !$("import-preview").hidden && !$("import-confirm").disabled);
   crypto.subtle.digest = digest;
   check(!$("import-preview").hidden && !$("import-confirm").disabled, "arquivo válido gera prévia");
+  const mappingSelect = $("import-mapping").querySelector("select");
+  check(mappingSelect?.classList.contains("silvia-select") && !!mappingSelect.labels.length &&
+    mappingSelect.options.length > 1, "mapeamento dinâmico mantém opções e rótulo no select personalizado");
   $("import-confirm").click();
   await waitFor(() => !!store.state.batches[0]);
   check(store.state.batches[0]?.size === 240, "lote persiste na sessão com 240 linhas");
@@ -74,6 +77,13 @@ try {
   check(!!kpi && !$("bi-report").hidden, "painel e KPIs com dados importados");
   const initialMetric = kpi?.querySelector(".motion-visually-hidden")?.textContent;
   const pick = $("bi-period");
+  if (CSS.supports("appearance", "base-select") && CSS.supports("selector(::picker(select))")) {
+    const picker = getComputedStyle(pick, "::picker(select)");
+    const separator = getComputedStyle(pick.options[1]).borderBlockStartWidth;
+    check(getComputedStyle(pick).appearance === "base-select" && picker.boxShadow !== "none" && separator === "1px",
+      "select aplica sombra e separadores às opções");
+    check(parseFloat(picker.transitionDuration) === (reduced ? 0 : 0.18), "select respeita a preferência de movimento");
+  }
   const option = [...pick.options].find(opt => opt.value === "today");
   if (option) {
     pick.value = "today"; change(pick);

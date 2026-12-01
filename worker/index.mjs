@@ -6,7 +6,7 @@ const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const authActions = new Set(["/api/auth/login", "/api/auth/enroll", "/api/auth/verify", "/api/auth/logout"]);
 const publicAssets = new Set(["/src/login.js", "/src/theme.js", "/src/motion.mjs", "/styles/motion.css", "/styles/system.css", "/styles/fonts.css",
   "/styles/login.css", "/assets/fonts/inter-latin.woff2", "/assets/fonts/inter-tight-latin.woff2"]);
-const appAssets = new Set(["/src/shell.js", "/src/sales.js", "/src/account.js", "/styles/sales.css", "/styles/bi.css",
+const appAssets = new Set(["/src/shell.js", "/src/sales.js", "/src/account.js", "/styles/sales.css", "/styles/bi.css", "/styles/select.css",
   "/src/csv.mjs", "/src/imports.mjs", "/src/bi-store.mjs", "/src/metrics.mjs", "/src/bi-ui.mjs",
   "/src/data-view.mjs", "/src/goals-view.mjs", "/src/diagnosis-contract.mjs", "/src/diagnosis-view.mjs", "/src/dashboard.mjs"]);
 const loginError = "E-mail ou senha inválidos para este acesso.";

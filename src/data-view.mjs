@@ -86,7 +86,7 @@ function renderMapping() {
   const fields = [...profile.required, ...profile.optional].map(key => {
     const required = profile.required.includes(key);
     const label = el("label", fieldNames[key] + (required ? " *" : ""));
-    const select = el("select");
+    const select = el("select", null, "silvia-select");
     select.name = key;
     select.add(new Option("Não mapear", "-1"));
     pending.headers.forEach((header, i) => select.add(new Option((header.trim() || "Coluna") + " · " + (i + 1), i)));

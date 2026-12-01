@@ -53,7 +53,7 @@ thead th { font-weight: 650; color: var(--muted); white-space: nowrap; backgroun
 tbody th { font-weight: 650; }
 tbody tr:last-child > * { border-bottom: 0; }
 td.num, th.num { text-align: right; white-space: nowrap; }
-input[type=text], input[type=date], select { min-height: 2.4rem; background: var(--canvas); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: .35rem .55rem; }
+input[type=text], input[type=date] { min-height: 2.4rem; background: var(--canvas); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: .35rem .55rem; }
 input[type=text] { width: 100%; min-width: 6rem; }
 td:has(input[type=text]) { width: 7.5rem; }
 input.invalid { border-color: var(--danger); }

@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="styles/system.css">
   <link rel="stylesheet" href="styles/motion.css">
   <link rel="stylesheet" href="styles/sales.css">
+  <link rel="stylesheet" href="styles/select.css">
   <script type="module" src="src/shell.js"></script>
   <script type="module" src="src/sales.js"></script>
   <script type="module" src="src/dashboard.mjs"></script>
@@ -89,12 +90,12 @@
           </div>
         </header>
         <div class="panel bi-filters" aria-label="Filtros globais">
-          <label>Período<select id="bi-period">
+          <label>Período<select class="silvia-select" id="bi-period">
             <option value="today">Hoje</option><option value="yesterday">Ontem</option><option value="7">Últimos 7 dias</option>
             <option value="30" selected>Últimos 30 dias</option><option value="week">Semana atual</option>
             <option value="month">Mês atual</option><option value="year">Ano atual</option><option value="custom">Período personalizado</option>
           </select></label>
-          <label>Comparação<select id="bi-comparison"><option value="previous">Período anterior equivalente</option><option value="year">Mesmo período do ano anterior</option><option value="off">Sem comparação</option></select></label>
+          <label>Comparação<select class="silvia-select" id="bi-comparison"><option value="previous">Período anterior equivalente</option><option value="year">Mesmo período do ano anterior</option><option value="off">Sem comparação</option></select></label>
           <label data-custom hidden>De<input id="bi-from" type="date"></label>
           <label data-custom hidden>Até<input id="bi-to" type="date"></label>
           <p id="bi-range" class="muted" aria-live="polite"></p>
@@ -109,11 +110,11 @@
           <section aria-labelledby="bi-main-title"><h2 id="bi-main-title">Indicadores principais</h2><div id="bi-kpis" class="bi-kpis"></div></section>
           <section class="panel bi-chart" aria-labelledby="trend-title">
             <div class="spread"><div><h2 id="trend-title">Evolução das vendas</h2><p class="muted subtitle" id="bi-trend-caption"></p></div>
-            <div class="bi-filters compact"><label>Indicador<select id="bi-trend-metric">
+            <div class="bi-filters compact"><label>Indicador<select class="silvia-select" id="bi-trend-metric">
               <option value="gross">Faturamento bruto</option><option value="revenue">Faturamento líquido</option>
               <option value="ticket">Ticket médio</option><option value="ipc">Itens por cupom</option>
               <option value="coupons">Cupons</option><option value="paymentGross">Bruto financeiro</option><option value="profit">Lucro bruto</option>
-            </select></label><label>Agrupar por<select id="bi-granularity"><option value="auto">Automático</option><option value="day">Dia</option><option value="week">Semana</option><option value="month">Mês</option></select></label></div></div>
+            </select></label><label>Agrupar por<select class="silvia-select" id="bi-granularity"><option value="auto">Automático</option><option value="day">Dia</option><option value="week">Semana</option><option value="month">Mês</option></select></label></div></div>
             <div id="bi-trend"></div>
           </section>
           <section class="panel bi-diagnostic" id="diagnostic" aria-labelledby="gemini-title">
@@ -148,7 +149,7 @@
           <div class="spread"><h2>Importar arquivo</h2><label class="file-button button primary">Selecionar CSV ou XML<input type="file" id="bi-file" accept=".csv,.tsv,.txt,.xml,text/csv,application/xml"></label></div>
           <p class="muted" id="import-status" role="status">Selecione um CSV ou o XML processado de uma NF-e e confira a prévia.</p>
           <div id="import-preview" class="bi-stack motion-reveal" hidden>
-            <label>Tipo de relatório<select id="import-kind"></select></label>
+            <label>Tipo de relatório<select class="silvia-select" id="import-kind"></select></label>
             <details id="mapping-details"><summary>Mapeamento de colunas</summary><div id="import-mapping" class="bi-form-grid"></div></details>
             <p id="import-info" class="muted" role="status"></p>
             <div id="import-sample"></div><div id="import-errors"></div>
@@ -235,7 +236,7 @@
     <section id="recebimentos" class="panel" aria-labelledby="schedule-title">
       <div class="spread">
         <div><h2 id="schedule-title">Recebimentos por dia</h2><p class="muted subtitle">Total líquido por data para os meios selecionados.</p></div>
-        <label class="source-control">Fonte da previsão <select id="source"><option value="report">Datas e valores do CSV</option><option value="rules">Taxas e prazos informados</option></select></label>
+        <label class="source-control">Fonte da previsão <select class="silvia-select" id="source"><option value="report">Datas e valores do CSV</option><option value="rules">Taxas e prazos informados</option></select></label>
       </div>
       <div class="scroll" tabindex="0" role="region" aria-label="Tabela de recebimentos por dia">
         <table><thead><tr><th scope="col">Data</th><th scope="col" class="num">Vendas previstas</th><th scope="col" class="num">Líquido previsto</th><th scope="col" class="num">Recebido informado</th><th scope="col" class="num">Diferença</th></tr></thead>
@@ -251,7 +252,7 @@
         </div>
         <form id="extra-receipt" class="extra-receipt" novalidate>
           <label>Data do depósito <input id="extra-date" type="date" required></label>
-          <label>Meio <select id="extra-method" required></select></label>
+          <label>Meio <select class="silvia-select" id="extra-method" required></select></label>
           <label>Recebido (R$) <input id="extra-amount" type="text" inputmode="decimal" autocomplete="off" required></label>
           <button type="submit">Registrar valor na data</button>
         </form>
