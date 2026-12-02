@@ -1,4 +1,4 @@
-# Versão 4.3.3
+# Versão 4.3.4
 """SilviaStore - Cadastro no Mobility, adaptado para Python 3.4.4 (32 bits).
 Dependencias: openpyxl 2.5.14, jdcal 1.4.1, et_xmlfile 1.0.1,
 pywinauto 0.6.8, six 1.12.0, comtypes 1.1.7 e pywin32 221 (32 bits).
@@ -706,6 +706,12 @@ class Profile:
             raise ValueError('O Mobility manteve Setores aberto após o OK.')
         if form.wrapper_object().handle != parent.handle or self.dialogs(app):
             raise ValueError('O formulário do produto mudou durante a seleção do grupo.')
+
+        stage('Conferindo o produto e o grupo na aba Cadastro')
+        # O Mobility pode exibir Custos ao fechar Setores. Código e grupo ficam em Cadastro.
+        self.tab(form, 'cadastro')
+        if form.wrapper_object().handle != parent.handle or not parent.is_enabled() or self.dialogs(app):
+            raise ValueError('O formulário do produto mudou ao voltar à aba Cadastro.')
         self.verify(form, 'codigo_atual', barcode)
         self.verify(form, 'grupo', code)
 
