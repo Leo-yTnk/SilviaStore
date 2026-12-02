@@ -515,7 +515,8 @@ class Profile:
         r = control.rectangle()
         return [r.left-root.left, r.top-root.top, r.right-root.left, r.bottom-root.top]
 
-    def locate_control(self, window, label, criteria, expected, ready=True, timeout=12):
+    def locate_control(self, window, label, criteria, expected, ready=True, timeout=12,
+                       window_size=(771, 558)):
         # Delphi may use transient HWND-derived control IDs. Do not use an ID
         # alone: require a unique visible match of class and calibrated geometry.
         deadline = time.monotonic() + timeout
@@ -525,8 +526,10 @@ class Profile:
             try:
                 parent = window.wrapper_object()
                 root = parent.rectangle()
-                if abs(root.width()-771)>4 or abs(root.height()-558)>4:
-                    raise ValueError('Janela Produtos com tamanho diferente do calibrado (771 x 558). Restaure a janela sem maximizar.')
+                width, height = window_size
+                if abs(root.width() - width) > 4 or abs(root.height() - height) > 4:
+                    raise ValueError('Janela de {} com tamanho diferente do calibrado '
+                                     '({} x {}). Restaure a janela sem maximizar.'.format(label, width, height))
                 candidates = []
                 nearby = []
                 for c in parent.descendants():
@@ -629,7 +632,8 @@ class Profile:
 
     def sector_picker(self, app):
         windows = [window for window in app.windows(visible_only=True)
-                   if window.window_text().startswith('Setores - Escolha grupo,')]
+                   if window.class_name() == 'TFrmSetores'
+                   and window.window_text().startswith('Setores - Escolha grupo,')]
         if len(windows) > 1:
             raise ValueError('Mais de uma janela Setores aberta no Mobility.')
         return windows[0] if windows else None
@@ -643,92 +647,54 @@ class Profile:
                 return result
             time.sleep(0.15)
 
-    def click_named(self, window, caption):
-        buttons = [control for control in window.descendants()
-                   if control.is_visible() and control.is_enabled()
-                   and control.class_name().lower().endswith(('button', 'btn'))
-                   and re.fullmatch(caption, control.window_text().replace('&', '').strip(), re.IGNORECASE)]
-        if len(buttons) != 1:
-            return False
-        button = buttons[0]
-        rect = button.rectangle()
-        self.click_visible(button, (rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
-        return True
-
-    @staticmethod
-    def group_search_edit(picker):
-        controls = [c for c in picker.descendants() if c.is_visible() and c.is_enabled()]
-        window = picker.rectangle()
-        group_right = window.left + window.width() // 3
-        grids = [c.rectangle() for c in controls if c.class_name().lower().endswith('grid')
-                 and c.rectangle().left < group_right]
-        if len(grids) != 1:
-            return None
-        grid = grids[0]
-        # Pesquisa fica logo abaixo da grade Grupos, acima de Descrição.
-        search_bottom = grid.bottom + window.height() // 12
-        edits = []
-        for control in controls:
-            if control.class_name().lower().endswith('edit'):
-                rect = control.rectangle()
-                if (grid.left <= rect.left < rect.right <= grid.right
-                        and grid.bottom <= rect.top < rect.bottom <= search_bottom):
-                    edits.append(control)
-        return edits[0] if len(edits) == 1 else None
-
-    def search_group(self, app, picker, code):
-        from pywinauto.keyboard import send_keys
-
-        edit = self.group_search_edit(picker)
-        if edit is None and self.click_named(picker, r'Pesquisa(?:r)?'):
-            edit = self.wait_for(lambda: self.group_search_edit(picker), 2)
-        if edit is None or self.dialogs(app):
-            return False
-        self.check_stop()
-        edit.set_focus()
-        if not edit.has_keyboard_focus():
-            return False
-        self.check_stop()
-        send_keys('{HOME}+{END}', pause=0.05)
-        if not edit.has_keyboard_focus():
-            return False
-        self.check_stop()
-        send_keys(code, pause=0.03, vk_packet=False)
-        if (not self.matches('grupo', edit.window_text().strip(), code)
-                or not edit.has_keyboard_focus() or self.dialogs(app)):
-            return False
-        return self.click_named(picker, r'Ok(?:\s*\(F11\))?')
+    def click_center(self, control):
+        rect = control.rectangle()
+        self.click_visible(control, (rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
 
     def choose_group(self, app, form, barcode, code, stage):
+        from pywinauto.keyboard import send_keys
+
         parent = form.wrapper_object()
+        if self.sector_picker(app) is not None or not parent.is_enabled() or self.dialogs(app):
+            raise ValueError('Resolva a janela pendente antes de selecionar o grupo.')
+        self.verify(form, 'codigo_atual', barcode)
+        # Botão sem rótulo Win32, imediatamente à direita da descrição do grupo.
+        choose = self.locate_control(form, 'Escolher grupo', {'class_name': 'TBitBtn'},
+                                     [234, 348, 262, 370], timeout=4)
+        self.click_center(choose)
+        picker = self.wait_for(lambda: self.sector_picker(app), 4)
+        if picker is None or self.dialogs(app):
+            raise ValueError('A janela Setores esperada não abriu. Confira o Mobility.')
 
-        def verify_form():
-            if (form.wrapper_object().handle != parent.handle
-                    or not parent.is_enabled() or self.dialogs(app)):
-                raise ValueError('O formulário do produto mudou durante a seleção do grupo.')
-            self.verify(form, 'codigo_atual', barcode)
-
-        verify_form()
-        if self.sector_picker(app) is not None:
-            raise ValueError('Já existe uma janela Setores aberta no Mobility.')
+        # Pesquisa fica no painel sob a grade Grupos; Descrição é outro controle.
+        sectors = app.window(handle=picker.handle)
+        edit = self.locate_control(sectors, 'Pesquisa de grupo', {'class_name': 'TAdvEdit'},
+                                   [7, 323, 176, 344], timeout=4, window_size=(675, 516))
+        stage('Pesquisando o grupo {} em Setores'.format(code))
+        self.click_center(edit)
         self.check_stop()
-        if self.click_named(parent, r'Escolher(?:\s*\.\.\.)?'):
-            picker = self.wait_for(lambda: self.sector_picker(app), 4)
-        else:
-            picker = None
-        if picker is not None and self.search_group(app, picker, code):
-            if self.wait_for(lambda: self.sector_picker(app) is None and parent.is_enabled(), 4):
-                verify_form()
-                observed = self.field(form, 'grupo', ready=False).window_text().strip()
-                if self.matches('grupo', observed, code):
-                    return
+        if not edit.has_keyboard_focus() or self.dialogs(app):
+            raise ValueError('Foco indisponível no campo Pesquisa de grupo.')
+        send_keys('{HOME}+{END}', pause=0.05)
+        self.check_stop()
+        if not edit.has_keyboard_focus():
+            raise ValueError('Foco perdido no campo Pesquisa de grupo.')
+        send_keys(str(int(code)), pause=0.05, vk_packet=False)
+        if not self.matches('grupo', edit.window_text().strip(), code) or self.dialogs(app):
+            raise ValueError('O Mobility não manteve o código {} no campo Pesquisa.'.format(code))
 
-        stage('No Mobility, use Escolher > Pesquisa, selecione o grupo {} e clique em OK (F11).'.format(code))
-        if not self.wait_for(lambda: self.sector_picker(app), 120):
-            raise ValueError('Tempo esgotado ao aguardar a janela Setores.')
-        if not self.wait_for(lambda: self.sector_picker(app) is None and parent.is_enabled(), 120):
-            raise ValueError('Tempo esgotado ao aguardar a confirmação do grupo em Setores.')
-        verify_form()
+        ok = self.locate_control(sectors, 'OK de Setores', {'class_name': 'TAdvGlowButton'},
+                                 [463, 455, 563, 493], timeout=4, window_size=(675, 516))
+        if not re.fullmatch(r'Ok\s*\(F11\)', ok.window_text().replace('&', '').strip(), re.IGNORECASE):
+            raise ValueError('O botão OK (F11) não foi identificado em Setores.')
+        if self.dialogs(app):
+            raise ValueError('Diálogo inesperado durante a pesquisa do grupo.')
+        self.click_center(ok)
+        if not self.wait_for(lambda: self.sector_picker(app) is None and parent.is_enabled(), 4):
+            raise ValueError('O Mobility manteve Setores aberto após o OK.')
+        if form.wrapper_object().handle != parent.handle or self.dialogs(app):
+            raise ValueError('O formulário do produto mudou durante a seleção do grupo.')
+        self.verify(form, 'codigo_atual', barcode)
         self.verify(form, 'grupo', code)
 
     def lookup_result(self, app, code):
@@ -1109,7 +1075,7 @@ def save_error(text):
 class CadastroWindow:
     def __init__(self, root):
         self.root = root
-        root.title('SilviaStore | Cadastro de produtos 4.3.1')
+        root.title('SilviaStore | Cadastro de produtos 4.3.2')
         root.configure(bg=C['bg'])
         width = min(1240, root.winfo_screenwidth()-50)
         height = min(680, root.winfo_screenheight()-100)
