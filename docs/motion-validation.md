@@ -74,3 +74,9 @@ Chrome e Edge verificaram a mesma posição horizontal da marca, do ícone do bo
 A ferramenta Tkinter usa a paleta clara, os raios de controles e painéis e as fontes locais do design system. A barra segue os padrões E55 e H97 do catálogo. A quantidade concluída aparece imediatamente e a barra interpola em 180 ms, a partir da posição exibida, com a curva de entrada do site. O Windows pode desativar essa interpolação pela preferência de animação da área do cliente. Seleção de modo, foco, mensagens e ações de parada têm atualização imediata.
 
 Em Tk no Linux, foram exercitados a abertura a 1366 × 768, o painel de revisão no tamanho mínimo, a seleção de modo, a parada por Escape e o redirecionamento e desligamento da animação de progresso. Foram simulados os fluxos de gravação, releitura, divergência e interrupção do lote. A tipografia instalada, o comportamento de foco e os diálogos reais do ERP ainda precisam ser verificados no Windows 7 do caixa.
+
+## Cadastro Mobility 4.3
+
+O fluxo desktop usa quatro etapas com cabeçalho fixo. A troca é imediata e o foco segue para a ação da tela. A barra mantém o padrão E55/H97 e a alternativa estática com movimento reduzido. Revisão, parada e gravação incerta têm feedback textual.
+
+Em Windows com Tk 8.6.17 foram exercitadas as quatro etapas, a ação de verificar gravação, a fonte padrão do Tk e o progresso com animações desativadas. A gramática Python 3.4 foi validada. A gravação, a interrupção durante revisão e a retomada foram simuladas. Continuam pendentes a validação visual e de teclado no Win7, a leitura com OpenPyXL 2.5.14 e o teste com o Mobility real.
