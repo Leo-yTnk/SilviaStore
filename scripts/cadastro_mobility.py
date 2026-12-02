@@ -501,7 +501,7 @@ class Profile:
         return [w for w in app.windows(visible_only=True) if w.class_name() == '#32770']
 
     def check_start(self, app):
-        if self.dialogs(app):
+        if self.dialogs(app) or self.sector_picker(app) is not None:
             raise ValueError('Resolva a janela pendente e volte a busca de produtos.')
         listing = self.window(app, 'lista')
         listing.wait('ready', timeout=5)
@@ -590,16 +590,14 @@ class Profile:
         # Escape metacharacters in the keyboard grammar; no Enter is sent here.
         literal = ''.join('{' + ch + '}' if ch in '+^%~(){}' else ch for ch in value)
         self.check_stop()
-        # The group edit can ignore Ctrl+A in Delphi.
-        send_keys('{HOME}+{END}' if name == 'grupo' else '^a', pause=0.05)
+        send_keys('^a', pause=0.05)
         if not c.has_keyboard_focus():
             raise ValueError('Foco perdido em {}.'.format(name))
         self.check_stop()
-        send_keys(literal, with_spaces=True, pause=0.02, vk_packet=name != 'grupo')
+        send_keys(literal, with_spaces=True, pause=0.02)
         return self.verify(window, name, value)
 
     def tab(self, form, name):
-        from pywinauto import mouse
         self.check_stop()
         tab = form.child_window(class_name='TAdvTabSheet', title_re='(?i)^ca&?dastro$' if name=='cadastro' else '(?i)^cus&?tos$')
         if tab.exists(timeout=0) and tab.is_visible():
@@ -608,21 +606,130 @@ class Profile:
         r = panel.rectangle()
         self.check_stop()
         form.wrapper_object().set_focus()
-        # Header points derived from the observed layout, checked against the visible tab after click.
+        x, y = r.left+(50 if name=='cadastro' else 165), r.top+14
+        self.click_visible(panel, x, y)
+        tab.wait('visible', timeout=4)
+
+    def click_visible(self, control, x, y):
         import ctypes
         from ctypes import wintypes
-        x, y = r.left+(50 if name=='cadastro' else 165), r.top+14
+        from pywinauto import mouse
+
         user = ctypes.windll.user32
         user.WindowFromPoint.argtypes = [wintypes.POINT]
         user.WindowFromPoint.restype = wintypes.HWND
-        user.IsChild.argtypes = [wintypes.HWND,wintypes.HWND]
+        user.IsChild.argtypes = [wintypes.HWND, wintypes.HWND]
         user.IsChild.restype = wintypes.BOOL
-        hit = user.WindowFromPoint(wintypes.POINT(x,y))
-        if not hit or (hit != panel.handle and not user.IsChild(panel.handle, hit)):
-            raise ValueError('A aba esta coberta por outra janela. Nao foi efetuado clique.')
+        hit = user.WindowFromPoint(wintypes.POINT(x, y))
+        if (not control.is_visible() or not control.is_enabled()
+                or not hit or (hit != control.handle and not user.IsChild(control.handle, hit))):
+            raise ValueError('Controle do Mobility indisponível ou coberto. Confira a janela ativa.')
         self.check_stop()
-        mouse.click(coords=(x,y))
-        tab.wait('visible', timeout=4)
+        mouse.click(coords=(x, y))
+
+    def sector_picker(self, app):
+        windows = [window for window in app.windows(visible_only=True)
+                   if window.window_text().startswith('Setores - Escolha grupo,')]
+        if len(windows) > 1:
+            raise ValueError('Mais de uma janela Setores aberta no Mobility.')
+        return windows[0] if windows else None
+
+    def wait_for(self, condition, timeout):
+        deadline = time.monotonic() + timeout
+        while True:
+            self.check_stop()
+            result = condition()
+            if result or time.monotonic() >= deadline:
+                return result
+            time.sleep(0.15)
+
+    def click_named(self, window, caption):
+        buttons = [control for control in window.descendants()
+                   if control.is_visible() and control.is_enabled()
+                   and control.class_name().lower().endswith(('button', 'btn'))
+                   and re.fullmatch(caption, control.window_text().replace('&', '').strip(), re.IGNORECASE)]
+        if len(buttons) != 1:
+            return False
+        button = buttons[0]
+        rect = button.rectangle()
+        self.click_visible(button, (rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+        return True
+
+    @staticmethod
+    def group_search_edit(picker):
+        controls = [c for c in picker.descendants() if c.is_visible() and c.is_enabled()]
+        window = picker.rectangle()
+        group_right = window.left + window.width() // 3
+        grids = [c.rectangle() for c in controls if c.class_name().lower().endswith('grid')
+                 and c.rectangle().left < group_right]
+        if len(grids) != 1:
+            return None
+        grid = grids[0]
+        # Pesquisa fica logo abaixo da grade Grupos, acima de Descrição.
+        search_bottom = grid.bottom + window.height() // 12
+        edits = []
+        for control in controls:
+            if control.class_name().lower().endswith('edit'):
+                rect = control.rectangle()
+                if (grid.left <= rect.left < rect.right <= grid.right
+                        and grid.bottom <= rect.top < rect.bottom <= search_bottom):
+                    edits.append(control)
+        return edits[0] if len(edits) == 1 else None
+
+    def search_group(self, app, picker, code):
+        from pywinauto.keyboard import send_keys
+
+        edit = self.group_search_edit(picker)
+        if edit is None and self.click_named(picker, r'Pesquisa(?:r)?'):
+            edit = self.wait_for(lambda: self.group_search_edit(picker), 2)
+        if edit is None or self.dialogs(app):
+            return False
+        self.check_stop()
+        edit.set_focus()
+        if not edit.has_keyboard_focus():
+            return False
+        self.check_stop()
+        send_keys('{HOME}+{END}', pause=0.05)
+        if not edit.has_keyboard_focus():
+            return False
+        self.check_stop()
+        send_keys(code, pause=0.03, vk_packet=False)
+        if (not self.matches('grupo', edit.window_text().strip(), code)
+                or not edit.has_keyboard_focus() or self.dialogs(app)):
+            return False
+        return self.click_named(picker, r'Ok(?:\s*\(F11\))?')
+
+    def choose_group(self, app, form, barcode, code, stage):
+        parent = form.wrapper_object()
+
+        def verify_form():
+            if (form.wrapper_object().handle != parent.handle
+                    or not parent.is_enabled() or self.dialogs(app)):
+                raise ValueError('O formulário do produto mudou durante a seleção do grupo.')
+            self.verify(form, 'codigo_atual', barcode)
+
+        verify_form()
+        if self.sector_picker(app) is not None:
+            raise ValueError('Já existe uma janela Setores aberta no Mobility.')
+        self.check_stop()
+        if self.click_named(parent, r'Escolher(?:\s*\.\.\.)?'):
+            picker = self.wait_for(lambda: self.sector_picker(app), 4)
+        else:
+            picker = None
+        if picker is not None and self.search_group(app, picker, code):
+            if self.wait_for(lambda: self.sector_picker(app) is None and parent.is_enabled(), 4):
+                verify_form()
+                observed = self.field(form, 'grupo', ready=False).window_text().strip()
+                if self.matches('grupo', observed, code):
+                    return
+
+        stage('No Mobility, use Escolher > Pesquisa, selecione o grupo {} e clique em OK (F11).'.format(code))
+        if not self.wait_for(lambda: self.sector_picker(app), 120):
+            raise ValueError('Tempo esgotado ao aguardar a janela Setores.')
+        if not self.wait_for(lambda: self.sector_picker(app) is None and parent.is_enabled(), 120):
+            raise ValueError('Tempo esgotado ao aguardar a confirmação do grupo em Setores.')
+        verify_form()
+        self.verify(form, 'grupo', code)
 
     def lookup_result(self, app, code):
         deadline = time.monotonic()+6
@@ -666,9 +773,9 @@ class Profile:
             missing = [k for k in ('descricao','grupo','ncm') if not item[k]]
             if missing:
                 raise ValueError('Produto novo. Complete: '+', '.join(missing))
-            if not re.fullmatch(r'[0-9]+', item['grupo']):
-                raise ValueError('Código do grupo (novo): informe o código numérico no Mobility '
-                                 'na coluna D. O nome do grupo não identifica o campo Código.')
+            if not re.fullmatch(r'[0-9]+', item['grupo']) or not int(item['grupo']):
+                raise ValueError('Código do grupo (novo): informe na coluna D um código de grupo '
+                                 'cadastrado no Mobility, maior que zero.')
             candidates = [c for c in dialog.descendants() if c.class_name()=='Button' and c.control_id()==6 and c.window_text()=='&Sim' and c.is_visible() and c.is_enabled()]
             if len(candidates)!=1:
                 raise ValueError('Botao Sim nao identificado com seguranca.')
@@ -690,16 +797,8 @@ class Profile:
         stage('Preenchendo estoque e custos')
         self.write(form,'estoque',stock)
         if is_new:
-            stage('Validando código do grupo')
-            self.write(form, 'grupo', item['grupo'])
-            try:
-                self.focus(form, 'descricao_resumida')
-            except Exception:
-                if self.dialogs(app):
-                    raise ValueError('O Mobility abriu um diálogo ao validar o grupo. '
-                                     'Confira o código do grupo e não confirme.')
-                raise
-            self.verify(form, 'grupo', item['grupo'])
+            stage('Selecionando o grupo em Setores')
+            self.choose_group(app, form, item['codigo_barras'], item['grupo'], stage)
         self.tab(form,'custos')
         if self.dialogs(app):
             raise ValueError('Dialogo inesperado ao abrir Custos. Nao confirme.')
@@ -1010,7 +1109,7 @@ def save_error(text):
 class CadastroWindow:
     def __init__(self, root):
         self.root = root
-        root.title('SilviaStore | Cadastro de produtos 4.3')
+        root.title('SilviaStore | Cadastro de produtos 4.3.1')
         root.configure(bg=C['bg'])
         width = min(1240, root.winfo_screenwidth()-50)
         height = min(680, root.winfo_screenheight()-100)
