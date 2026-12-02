@@ -1,4 +1,4 @@
-# Versão 4.6.1
+# Versão 4.6.2
 """SilviaStore - Cadastro no Mobility, adaptado para Python 3.4.4 (32 bits).
 Dependencias: openpyxl 2.5.14, jdcal 1.4.1, et_xmlfile 1.0.1,
 pywinauto 0.6.8, six 1.12.0, comtypes 1.1.7 e pywin32 221 (32 bits).
@@ -53,6 +53,7 @@ LEGACY_HEADERS = tuple('Grupo (novo)' if key == 'grupo' else FIELDS[key][0] for 
 CODE_ONLY_HEADERS = tuple('Código do grupo (novo)' if key == 'grupo' else FIELDS[key][0] for key in FIELDS)
 PRODUCT_HEADERS = (HEADERS, LEGACY_HEADERS, CODE_ONLY_HEADERS)
 STATUS_HEADER = 'Confirmado no Mobility?'
+BARCODE_TEXT_ERROR = 'Código de barras: cole a sequência original em uma célula formatada como Texto.'
 PENDING, CHECK_SAVE, CONFIRMED = 'Não', 'A conferir', 'Sim'
 NCM_SOURCE = 'https://portalunico.siscomex.gov.br/classif/api/publico/nomenclatura/download/json'
 NCM_HELP = ('https://www.gov.br/receitafederal/pt-br/assuntos/aduana-e-comercio-exterior/'
@@ -150,7 +151,11 @@ def template(path, rows=(), reference=None, validate=False):
     last_row = max(101, len(rows) + 1)
     for row in rows:
         sheet.append(tuple(row) + (PENDING,))
-        for cell in sheet[sheet.max_row]:
+        cells = sheet[sheet.max_row]
+        if isinstance(row[0], str) and cells[0].value != row[0]:
+            raise ValueError('Linha {}: o código de barras não cabe por inteiro em uma célula do Excel.'.format(
+                sheet.max_row))
+        for cell in cells:
             if isinstance(cell.value, str):
                 cell.data_type = 's'
     for index, (field, (_, width)) in enumerate(FIELDS.items(), 1):
@@ -223,6 +228,9 @@ def editor_rows(path):
                 raise ValueError('Já existe histórico deste lote. Abra pelo botão Abrir Excel.')
             result = []
             for line, cells in enumerate(rows, 2):
+                barcode = cells[0].value
+                if barcode is not None and not isinstance(barcode, str):
+                    raise ValueError('Linha {}: {}'.format(line, BARCODE_TEXT_ERROR))
                 values = tuple('' if cell.value is None else str(cell.value)
                                for cell in cells[:len(FIELDS)])
                 if not any(values):
@@ -257,12 +265,14 @@ def product(values):
             if 0 <= value <= 999999999999999 and int(value) == value:
                 value = str(int(value))
         if value is not None and not isinstance(value, str):
+            if field == 'codigo_barras':
+                raise ValueError(BARCODE_TEXT_ERROR)
             raise ValueError('{}: cole como texto'.format(field))
         item[field] = ' '.join((value or '').split()).upper()
     if len(item['descricao']) > 60:
         raise ValueError('descrição: limite de 60 caracteres')
-    if not re.fullmatch(r'[0-9]{1,14}', item['codigo_barras']):
-        raise ValueError('código de barras: informe de 1 a 14 dígitos em texto')
+    if not re.fullmatch(r'[0-9]+', item['codigo_barras']):
+        raise ValueError('Código de barras: informe apenas dígitos, em texto.')
     if item['ncm'] and not re.fullmatch(r'[0-9]{8}', item['ncm']):
         raise ValueError('NCM: informe oito dígitos em texto')
     quantity = item['quantidade']
@@ -900,6 +910,9 @@ class Profile:
             raise ValueError('Não foi possível conferir o campo {}. Esperado: {!r}. {}'
                              .format(name, value, error)) from error
         if not matches:
+            if name == 'busca' and len(observed) != len(value):
+                raise ValueError('O campo de busca do Mobility reteve {} de {} caracteres do código de barras. '
+                                 'A busca foi interrompida.'.format(len(observed), len(value)))
             if name in ('compra', 'venda'):
                 raise ValueError('Valor divergente em {}. Esperado: {!r}. Lido: {!r}. Não confirme.'
                                  .format(name, value, observed))
@@ -1862,7 +1875,7 @@ def save_error(text):
 class CadastroWindow:
     def __init__(self, root, private_fonts=0):
         self.root = root
-        root.title('SilviaStore | Cadastro de produtos 4.6.1')
+        root.title('SilviaStore | Cadastro de produtos 4.6.2')
         root.configure(bg=C['bg'])
         width = min(1240, root.winfo_screenwidth()-50)
         height = min(680, root.winfo_screenheight()-100)
