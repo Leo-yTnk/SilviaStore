@@ -1,4 +1,4 @@
-# Versão 4.7.0
+# Versão 4.8.0
 """SilviaStore - Cadastro no Mobility, adaptado para Python 3.4.4 (32 bits).
 Dependencias: openpyxl 2.5.14, jdcal 1.4.1, et_xmlfile 1.0.1,
 pywinauto 0.6.8, six 1.12.0, comtypes 1.1.7 e pywin32 221 (32 bits).
@@ -323,7 +323,8 @@ def scan_batch(book):
                 if cell.data_type in ('f', 'e') or mark not in (None, '', PENDING, CHECK_SAVE, CONFIRMED):
                     raise ValueError('{} escolha Não, A conferir ou Sim.'.format(STATUS_HEADER))
             item = product(values)
-            code = item['codigo_barras']
+            # The Mobility form can pad codes, so these rows could target the same product.
+            code = item['codigo_barras'].lstrip('0')
             if code in seen:
                 raise ValueError('código de barras repetido na linha {}'.format(seen[code]))
             seen[code] = line
@@ -898,6 +899,13 @@ class Profile:
 
     @staticmethod
     def matches(name, observed, value):
+        if name == 'codigo_atual':
+            # Only accept padding added by Mobility. Lost digits (including
+            # zeros originally supplied by the operator) still fail.
+            return (re.fullmatch(r'[0-9]+', value) is not None
+                    and len(observed) >= len(value)
+                    and observed.endswith(value)
+                    and not observed[:-len(value)].strip('0'))
         if name in ('estoque', 'compra', 'venda'):
             return number(observed) == number(value)
         if name == 'grupo':
@@ -919,6 +927,10 @@ class Profile:
             if name in ('compra', 'venda'):
                 raise ValueError('Valor divergente em {}. Esperado: {!r}. Lido: {!r}. Não confirme.'
                                  .format(name, value, observed))
+            if name == 'codigo_atual':
+                raise ValueError('Código no formulário do Mobility divergente. '
+                                 'Esperado: {!r}. Lido: {!r}. Não confirme.'
+                                 .format(value, observed))
             if name == 'grupo':
                 raise ValueError('Grupo recusado pelo Mobility. Código enviado: {!r}. '
                                  'Código lido: {!r}. Confira o código cadastrado no ERP '
@@ -1883,6 +1895,45 @@ LABEL_MODELS = (
     ('Toys Landy', 50, 75, 2, 0, 'toys'),
 )
 LABEL_DOTS_MM = 8
+SETTINGS_DEFAULTS = {'label_model': LABEL_MODELS[0][0], 'labels_by_product': False,
+                     'reduce_motion': False}
+
+
+def settings_path():
+    return ncm_cache().with_name('cadastro-mobility-settings.json')
+
+
+def load_settings(path):
+    settings = dict(SETTINGS_DEFAULTS)
+    try:
+        with path.open('r', encoding='utf-8') as source:
+            data = json.load(source)
+    except (OSError, ValueError):
+        return settings
+    if isinstance(data, dict):
+        if data.get('label_model') in tuple(model[0] for model in LABEL_MODELS):
+            settings['label_model'] = data['label_model']
+        for key in ('labels_by_product', 'reduce_motion'):
+            if isinstance(data.get(key), bool):
+                settings[key] = data[key]
+    return settings
+
+
+def save_settings(path, settings):
+    os.makedirs(str(path.parent), exist_ok=True)
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=str(path.parent),
+                                         delete=False) as output:
+            temp = output.name
+            json.dump(settings, output, ensure_ascii=False, indent=2)
+        os.replace(temp, str(path))
+        temp = None
+    finally:
+        if temp is not None:
+            os.unlink(temp)
+
+
 CODE128_PATTERNS = (
     '212222 222122 222221 121223 121322 131222 122213 122312 132212 221213 '
     '221312 231212 112232 122132 122231 113222 123122 123221 223211 221132 '
@@ -2109,7 +2160,6 @@ class LabelSurface:
 def draw_product_label(surface, model, slot, item, paint=True):
     _, width, _, _, gap, layout = model
     offset = slot * (width + gap)
-    code = item['codigo_barras']
     name = item['descricao']
     if not name.strip():
         raise ValueError('Inclua a descrição completa do produto na planilha.')
@@ -2119,6 +2169,12 @@ def draw_product_label(surface, model, slot, item, paint=True):
         return tuple(round(value * LABEL_DOTS_MM)
                      for value in (offset + x, y, right - x, bottom - y))
 
+    if layout == 'price':
+        surface.text(box(1, 1, width - 1, 10), name, 25, 11, True, True, paint)
+        surface.text(box(1, 10.5, width - 1, 20), amount, 52, 15, True, paint=paint)
+        return
+
+    code = item['codigo_barras']
     if layout == 'toys':
         surface.text(box(2, 3, width - 2, 10), 'Decorie Presentes', 30, 18, True, paint=paint)
         surface.barcode(box(2, 12, width - 2, 35), code, paint)
@@ -2127,13 +2183,9 @@ def draw_product_label(surface, model, slot, item, paint=True):
         surface.text(box(2, 60, width - 2, 72), amount, 63, 20, True, paint=paint)
     else:
         surface.text(box(1, 1, width - 1, 7), name, 22, 11, True, True, paint)
-        if layout == 'barcode':
-            bars, digits, amount_area = (7.5, 12.5), (12.5, 15), (15.25, 20)
-        else:
-            bars, digits, amount_area = (13.25, 18), (18, 20.25), (7.25, 12.75)
-        surface.barcode(box(1, bars[0], width - 1, bars[1]), code, paint)
-        surface.text(box(1, digits[0], width - 1, digits[1]), code, 14, 10, paint=paint)
-        surface.text(box(1, amount_area[0], width - 1, amount_area[1]), amount, 38, 15, True, paint=paint)
+        surface.barcode(box(1, 7.5, width - 1, 12.5), code, paint)
+        surface.text(box(1, 12.5, width - 1, 15), code, 14, 10, paint=paint)
+        surface.text(box(1, 15.25, width - 1, 20), amount, 38, 15, True, paint=paint)
 
 
 def print_label_queue(printer, model, queue):
@@ -2213,38 +2265,38 @@ class LabelTab:
         self.photo = None
         self.printing = False
         self.result = Queue()
-        self.model = tk.StringVar(self.root, LABEL_MODELS[0][0])
-        self.copy_value = tk.StringVar(self.root, '1')
+        self.model = tk.StringVar(self.root, window.settings['label_model'])
+        self.copy_value = tk.StringVar(self.root)
         self.selected_only = tk.BooleanVar(self.root, False)
-        self.by_product = tk.BooleanVar(self.root, False)
+        self.by_product = tk.BooleanVar(self.root, window.settings['labels_by_product'])
         self.summary = tk.StringVar(self.root)
         self.page_text = tk.StringVar(self.root)
         self.error_text = tk.StringVar(self.root)
 
         actions = tk.Frame(parent, bg=C['bg'])
         actions.pack(side='bottom', fill='x', pady=(SPACE_SM, 0))
-        self.back = window.button(actions, 'Voltar ao cadastro', window.leave_labels, background=C['bg'])
-        self.back.pack(side='left')
-        self.print_button = window.button(actions, 'Imprimir etiquetas…', self.choose_printer,
+        self.print_button = window.button(actions, 'Imprimir etiquetas', self.choose_printer,
                                            True, background=C['bg'])
         self.print_button.pack(side='right')
 
         panes = tk.Frame(parent, bg=C['bg'])
         panes.pack(fill='both', expand=True)
-        panes.columnconfigure(0, minsize=245)
+        panes.columnconfigure(0, minsize=276)
         panes.columnconfigure(1, weight=1)
         panes.rowconfigure(0, weight=1)
         products = window.card(panes)
         products.grid(row=0, column=0, sticky='nsew', padx=(0, SPACE_MD))
         side = tk.Frame(products, bg=C['surface'])
         side.pack(fill='both', expand=True, padx=SPACE_MD, pady=SPACE_SM)
-        window.label(side, 'Produtos', 12, True).pack(anchor='w')
+        window.label(side, 'Produtos e cópias', 13, True).pack(anchor='w')
         self.load_button = window.button(side, 'Abrir Excel', self.open_excel)
         self.load_button.pack(anchor='w', pady=(4, SPACE_SM))
+        window.label(side, 'Cópias iniciais = quantidade comprada', size=9, color=C['muted']).pack(
+            side='bottom', anchor='w', pady=(5, 0))
         copies_row = tk.Frame(side, bg=C['surface'])
         copies_row.pack(side='bottom', fill='x', pady=(SPACE_SM, 0))
         window.label(copies_row, 'Cópias').pack(side='left')
-        self.copy_entry = ttk.Entry(copies_row, textvariable=self.copy_value, width=5)
+        self.copy_entry = ttk.Entry(copies_row, textvariable=self.copy_value, width=10)
         self.copy_entry.pack(side='left', padx=6)
         self.copy_entry.bind('<Return>', self.apply_copies)
         self.apply_button = window.button(copies_row, 'Aplicar', self.apply_copies)
@@ -2254,9 +2306,9 @@ class LabelTab:
         self.products = ttk.Treeview(table_frame, style='Mobility.Treeview', columns=('name', 'copies'),
                                      show='headings', selectmode='browse', height=4)
         self.products.heading('name', text='Produto')
-        self.products.heading('copies', text='Qtd.')
+        self.products.heading('copies', text='Cópias')
         self.products.column('name', width=164, minwidth=120)
-        self.products.column('copies', width=40, minwidth=40, stretch=False, anchor='center')
+        self.products.column('copies', width=76, stretch=False, anchor='center')
         scroll = ttk.Scrollbar(table_frame, command=self.products.yview)
         self.products.configure(yscrollcommand=scroll.set)
         scroll.pack(side='right', fill='y')
@@ -2274,11 +2326,11 @@ class LabelTab:
         self.model_picker.bind('<<ComboboxSelected>>', self.reset_preview)
         options = tk.Frame(preview, bg=C['surface'])
         options.pack(fill='x', padx=SPACE_MD)
-        self.single_button = tk.Checkbutton(options, text='Só o selecionado', variable=self.selected_only,
-                                            command=self.reset_preview, bg=C['surface'], anchor='w')
+        self.single_button = ttk.Checkbutton(options, text='Só o selecionado', variable=self.selected_only,
+                                             command=self.reset_preview)
         self.single_button.pack(side='left')
-        self.separate_button = tk.Checkbutton(options, text='Separar por produto', variable=self.by_product,
-                                              command=self.reset_preview, bg=C['surface'], anchor='w')
+        self.separate_button = ttk.Checkbutton(options, text='Separar por produto', variable=self.by_product,
+                                               command=self.reset_preview)
         self.separate_button.pack(side='right')
         window.label(preview, variable=self.summary, size=9, color=C['muted']).pack(
             anchor='w', padx=SPACE_MD, pady=(2, 4))
@@ -2305,46 +2357,49 @@ class LabelTab:
         self.canvas.pack(side='left', fill='both', expand=True)
 
     def open_excel(self):
-        previous = self.window.batch
-        self.window.load()
-        if self.window.batch is not previous:
-            self.window.open_labels()
+        self.window.load(for_labels=True)
 
     def refresh(self):
         if self.batch is not self.window.batch:
             self.batch = self.window.batch
-            self.copies = {line: 1 for line, _ in self.batch}
+            self.copies = {line: int(item['quantidade']) for line, item in self.batch}
             rows = self.products.get_children()
             if rows:
                 self.products.delete(*rows)
             for line, item in self.batch:
                 self.products.insert('', 'end', iid=str(line),
-                                     values=(item['descricao'] or item['codigo_barras'], 1))
+                                     values=(item['descricao'] or item['codigo_barras'], self.copies[line]))
             if self.batch:
                 self.products.selection_set(str(self.batch[0][0]))
+                self.products.focus(str(self.batch[0][0]))
+            self.select_product(refresh=False)
             self.reset_preview()
 
     def selected_line(self):
         selected = self.products.selection()
         return int(selected[0]) if selected else None
 
-    def select_product(self, event=None):
+    def select_product(self, event=None, refresh=True):
         line = self.selected_line()
-        if line is not None:
-            self.copy_value.set(str(self.copies[line]))
-        if self.selected_only.get() and not self.printing:
-            self.reset_preview()
+        self.copy_value.set(str(self.copies[line]) if line is not None else '')
+        if not self.printing:
+            state = 'normal' if line is not None else 'disabled'
+            self.copy_entry.configure(state=state)
+            self.apply_button.configure(state=state)
+            if refresh and self.selected_only.get():
+                self.reset_preview()
 
     def apply_copies(self, event=None):
         line = self.selected_line()
         if line is None or self.printing:
             return
         value = self.copy_value.get().strip()
-        if re.fullmatch(r'[0-9]{1,4}', value) is None:
-            messagebox.showerror('Cópias por produto', 'Informe de 0 a 9.999 cópias. '
+        if re.fullmatch(r'[0-9]{1,9}', value) is None:
+            messagebox.showerror('Cópias por produto', 'Informe um inteiro de 0 a 999.999.999. '
                                  'Use 0 para excluir o produto da impressão.', parent=self.root)
             return
         self.copies[line] = int(value)
+        self.copy_value.set(str(self.copies[line]))
         self.products.set(str(line), 'copies', int(value))
         self.reset_preview()
 
@@ -2463,7 +2518,7 @@ class LabelTab:
 
     def send(self, printer, model, queue):
         self.printing = True
-        readonly = (self.back, self.load_button, self.copy_entry, self.apply_button,
+        readonly = (self.load_button, self.copy_entry, self.apply_button,
                     self.model_picker, self.single_button, self.separate_button,
                     self.previous, self.next, self.print_button)
         for control in readonly:
@@ -2487,6 +2542,7 @@ class LabelTab:
             self.printing = False
             for control in readonly:
                 control.configure(state='readonly' if control is self.model_picker else 'normal')
+            self.select_product(refresh=False)
             self.render_preview()
             if error:
                 self.window.feedback('Confira a impressão das etiquetas.', 'failure')
@@ -2504,7 +2560,7 @@ class LabelTab:
 class CadastroWindow:
     def __init__(self, root, private_fonts=0):
         self.root = root
-        root.title('SilviaStore | Cadastro de produtos 4.7.0')
+        root.title('SilviaStore | Cadastro Mobility 4.8.0')
         root.configure(bg=C['bg'])
         width = min(1240, root.winfo_screenwidth()-50)
         height = min(680, root.winfo_screenheight()-100)
@@ -2514,8 +2570,10 @@ class CadastroWindow:
         self.running = False; self.reviewing = False
         self.stop_event = Event()
         self.mode = tk.StringVar(root, 'manual')
+        self.settings = load_settings(settings_path())
         self.progress_animation = None
         self.progress_target = 0
+        self.nav_animation = None
         installed = {family.lower(): family for family in font.families(root)}
         native_font = installed.get('segoe ui') or font.Font(root=root, name='TkDefaultFont',
                                                            exists=True).actual('family')
@@ -2542,15 +2600,14 @@ class CadastroWindow:
                  bg=C['nav'],fg=C['mark_ink'],bd=0).pack(side='left',padx=(SPACE_LG,SPACE_MD),pady=SPACE_SM)
         brand = tk.Frame(top,bg=C['nav']); brand.pack(side='left',pady=8)
         self.label(brand,'SilviaStore',16,True,bg=C['nav']).pack(anchor='w')
-        self.label(brand,'Produtos  /  Importação Mobility',9,color=C['muted'],bg=C['nav']).pack(anchor='w')
+        self.label(brand, 'Cadastro Mobility', 10, color=C['muted'], bg=C['nav']).pack(anchor='w')
         self.stop = self.button(top, 'Parar lote', self.request_stop, tone='danger', background=C['nav'])
         self.stop.pack(side='right', padx=SPACE_LG)
         self.stop.configure(state='disabled')
-        modes = tk.Frame(top, bg=C['nav'])
-        modes.pack(side='right')
+        self.modes = tk.Frame(top, bg=C['nav'])
         self.mode_buttons = []
         for value, title in (('manual', 'Com confirmação'), ('automatic', 'Sem confirmação')):
-            control = ttk.Radiobutton(modes, text=title, value=value, variable=self.mode,
+            control = ttk.Radiobutton(self.modes, text=title, value=value, variable=self.mode,
                                      takefocus=True, command=self.update_mode,
                                      style='Segment.Mobility.TRadiobutton')
             control.pack(side='left', padx=(0, 4))
@@ -2565,28 +2622,48 @@ class CadastroWindow:
         self.footer_label.bind('<Configure>',
                                lambda event: self.footer_label.configure(wraplength=max(100, event.width-32)))
 
+        nav = tk.Frame(root, bg=C['nav'])
+        nav.pack(fill='x')
+        nav_inner = tk.Frame(nav, bg=C['nav'])
+        nav_inner.pack(fill='x', padx=24, pady=(SPACE_SM, 0))
+        self.workspace = tk.StringVar(root, 'Cadastro')
+        self.workspace_tabs = ('Cadastro', 'Etiquetas', 'Resultados', 'Configurações')
+        self.tab_controls = {}
+        for index, name in enumerate(self.workspace_tabs):
+            nav_inner.columnconfigure(index, weight=1, uniform='tab')
+            control = ttk.Radiobutton(nav_inner, text=name, value=name, variable=self.workspace,
+                                      style='Segment.Mobility.TRadiobutton', takefocus=True,
+                                      command=lambda tab=name: self.switch_workspace(tab))
+            control.grid(row=0, column=index, sticky='ew', padx=2)
+            self.tab_controls[name] = control
+            root.bind('<Control-Key-{}>'.format(index + 1),
+                      lambda event, tab=name: self.switch_workspace(tab))
+        self.nav_track = tk.Frame(nav_inner, bg=C['border'], height=3)
+        self.nav_track.grid(row=1, column=0, columnspan=len(self.workspace_tabs), sticky='ew',
+                            pady=(4, 0))
+        self.nav_indicator = tk.Frame(self.nav_track, bg=C['accent'])
+        self.nav_track.bind('<Configure>', lambda event: self.move_indicator(animate=False))
+
         body = tk.Frame(root, bg=C['bg'])
-        body.pack(fill='both', expand=True, padx=24, pady=12)
-        self.page_order = ('Planilha', 'Conferência', 'Cadastro', 'Resultado')
-        steps = tk.Frame(body, bg=C['bg'])
-        steps.pack(fill='x', pady=(0, SPACE_MD))
+        body.pack(fill='both', expand=True, padx=24, pady=SPACE_MD)
+        self.page_order = ('Planilha', 'Conferência', 'Cadastro')
+        self.cadastro_page = 'Planilha'
+        self.steps = tk.Frame(body, bg=C['bg'])
         self.step_labels = {}
-        for index, name in enumerate(self.page_order):
-            steps.columnconfigure(index, weight=1, uniform='step')
-            label = self.label(steps, name, 9, True, padx=12, pady=7)
-            label.grid(row=0, column=index, sticky='ew', padx=(0, 6))
+        for index, (name, title) in enumerate(zip(self.page_order,
+                                                   ('Planilha', 'Conferência', 'Gravação'))):
+            self.steps.columnconfigure(index, weight=1, uniform='step')
+            label = self.label(self.steps, '{}  {}'.format(index + 1, title), 9, True, padx=12, pady=5)
+            label.grid(row=0, column=index, sticky='ew', padx=(0, 4))
             self.step_labels[name] = label
         self.page_title = tk.StringVar(root)
-        self.heading = self.label(body, variable=self.page_title, size=21, bold=True, bg=C['bg'])
+        self.heading = self.label(body, variable=self.page_title, size=23, bold=True, bg=C['bg'])
         self.heading.pack(anchor='w', pady=(0, 12))
         self.page_area = tk.Frame(body, bg=C['bg'])
         self.page_area.pack(fill='both', expand=True)
-        self.pages = {name: tk.Frame(self.page_area, bg=C['bg']) for name in self.page_order}
-        self.pages['Etiquetas'] = tk.Frame(self.page_area, bg=C['bg'])
-        self.labels_button = self.button(steps, 'Etiquetas', self.open_labels, background=C['bg'])
-        self.labels_button.grid(row=0, column=len(self.page_order), sticky='ew', padx=(4, 0))
+        self.pages = {name: tk.Frame(self.page_area, bg=C['bg'])
+                      for name in self.page_order + ('Resultado', 'Etiquetas', 'Configurações')}
         self.labels_tab = LabelTab(self, self.pages['Etiquetas'])
-        self.labels_return = 'Planilha'
         self.current_page = None
 
         sheet = self.pages['Planilha']
@@ -2603,35 +2680,22 @@ class CadastroWindow:
             sheet_icon.create_line(21, y, 34, y, fill=C['accent'], width=2)
         upload_text = tk.Frame(upload_body, bg=C['surface'])
         upload_text.pack(side='left', fill='x', expand=True)
-        self.label(upload_text, 'Planilha de produtos', 14, True).pack(anchor='w', pady=(0, 4))
-        self.label(upload_text, 'Abra um arquivo .xlsx preenchido na aba Produtos.',
+        self.label(upload_text, 'Importar planilha', 16, True).pack(anchor='w', pady=(0, 4))
+        self.label(upload_text, 'Selecione o arquivo .xlsx com os dados na aba Produtos.',
                    color=C['muted']).pack(anchor='w')
-        self.label(upload_text, 'Feche o arquivo no Excel antes de iniciar o lote.',
-                   size=9, color=C['muted']).pack(anchor='w', pady=(4, 0))
-        file_actions = tk.Frame(upload_text, bg=C['surface'])
-        file_actions.pack(fill='x', pady=(SPACE_MD, 0))
-        self.open_excel = self.button(file_actions, 'Abrir Excel', self.load, True)
-        self.open_excel.pack(side='left', padx=(0, 8))
-        self.button(file_actions, 'Baixar modelo', self.create).pack(side='left')
-        self.button(file_actions, 'Novo no editor', self.open_editor).pack(side='left', padx=(8, 0))
-        advanced = ttk.Frame(sheet)
-        advanced.pack(fill='x', pady=12)
-        self.advanced = tk.Frame(sheet, bg=C['bg'])
-        self.button(advanced, 'Configurações avançadas', self.toggle_advanced,
-                    background=C['raised']).pack(anchor='w')
-        self.label(self.advanced, variable=self.profile_var, bg=C['bg']).pack(anchor='w', pady=4)
-        font_status = 'Corpo · {}    Títulos · {}'.format(self.body_font, self.heading_font)
-        if private_fonts:
-            font_status += '    |    {} fontes carregadas de arquivos locais'.format(private_fonts)
-        self.label(self.advanced, font_status, size=9, color=C['muted'],
-                   bg=C['bg']).pack(anchor='w', pady=(0, 4))
-        self.button(self.advanced, 'Selecionar perfil', self.choose_profile,
-                    background=C['bg']).pack(anchor='w')
+        self.open_excel = self.button(upload_text, 'Abrir Excel', self.load, True)
+        self.open_excel.pack(anchor='w', pady=(SPACE_MD, 0))
+        prepare = self.section(sheet, 'Preparar uma planilha')
+        self.label(prepare, 'Preencha no editor ou baixe o modelo para usar no Excel.',
+                   color=C['muted']).pack(anchor='w', pady=(0, SPACE_SM))
+        file_actions = tk.Frame(prepare, bg=C['surface'])
+        file_actions.pack(fill='x')
+        self.button(file_actions, 'Novo no editor', self.open_editor).pack(side='left')
+        self.button(file_actions, 'Baixar modelo', self.create).pack(side='left', padx=(SPACE_SM, 0))
 
         check = self.pages['Conferência']
         self.check_info = tk.StringVar(root)
-        self.label(check, variable=self.check_info, bg=C['bg'],
-                   color=C['muted']).pack(anchor='w', pady=(0, 8))
+        self.label(check, variable=self.check_info, bg=C['bg'], bold=True).pack(anchor='w', pady=(0, 6))
         self.mode_hint = tk.StringVar(root)
         self.label(check, variable=self.mode_hint, size=9, color=C['muted'],
                    bg=C['bg']).pack(anchor='w', pady=(0, 8))
@@ -2642,6 +2706,7 @@ class CadastroWindow:
         self.start = self.button(check_actions, 'Iniciar cadastro', self.run, True, background=C['bg'])
         self.start.pack(side='right')
         self.check_table = self.make_table(check, False)
+        self.start.configure(state='disabled')
 
         running = self.pages['Cadastro']
         live = self.card(running)
@@ -2702,11 +2767,13 @@ class CadastroWindow:
         self.resume_button = self.button(result_actions, 'Retomar pendentes', lambda: self.run(True),
                                          True, background=C['bg'])
         self.resume_button.pack(side='right')
+        self.resume_button.configure(state='disabled')
         self.result_detail = tk.StringVar(root)
         detail = self.label(result, variable=self.result_detail, bg=C['bg'], color=C['muted'])
         detail.pack(side='bottom', fill='x', pady=(6, 0))
         detail.bind('<Configure>', lambda event: detail.configure(wraplength=event.width))
         self.table = self.make_table(result, True)
+        self.build_settings(private_fonts)
         self.update_mode()
         self.show_page('Planilha', self.open_excel)
         root.protocol('WM_DELETE_WINDOW',self.close)
@@ -2716,40 +2783,152 @@ class CadastroWindow:
             self.feedback('Dependência Excel indisponível: '+EXCEL_ERROR,'failure')
 
     def show_page(self, name, focus=None):
-        if self.current_page is not None:
-            self.pages[self.current_page].pack_forget()
-        self.current_page = name
-        self.pages[name].pack(fill='both', expand=True)
+        if name != self.current_page:
+            if self.current_page is not None:
+                self.pages[self.current_page].pack_forget()
+            self.current_page = name
+            self.pages[name].pack(fill='both', expand=True)
+        in_cadastro = name in self.page_order
+        if in_cadastro:
+            self.cadastro_page = name
+            self.steps.pack(fill='x', pady=(0, SPACE_MD), before=self.heading)
+            self.modes.pack(side='right')
+            tab = 'Cadastro'
+        else:
+            self.steps.pack_forget()
+            self.modes.pack_forget()
+            tab = 'Resultados' if name == 'Resultado' else name
+        self.workspace.set(tab)
+        self.move_indicator()
         for step, label in self.step_labels.items():
             current = step == name
             label.configure(bg=C['blue_bg'] if current else C['surface'],
                             fg=C['selected_ink'] if current else C['muted'])
         self.page_title.set({
-            'Planilha': 'Selecionar planilha',
+            'Planilha': 'Entrada de produtos',
             'Conferência': 'Conferir lote',
             'Cadastro': 'Cadastrar produtos',
             'Resultado': 'Resultado do lote',
             'Etiquetas': 'Etiquetas de produtos',
+            'Configurações': 'Configurações',
         }[name])
         if focus is not None:
             focus.focus_set()
 
-    def open_labels(self):
-        if self.running:
+    def switch_workspace(self, tab):
+        if self.running and tab not in ('Cadastro', 'Resultados'):
             return
-        if self.current_page != 'Etiquetas':
-            self.labels_return = self.current_page
-        self.show_page('Etiquetas', self.labels_tab.model_picker)
-        self.labels_tab.refresh()
-
-    def leave_labels(self):
-        self.show_page(self.labels_return, self.labels_button)
-
-    def toggle_advanced(self):
-        if self.advanced.winfo_manager():
-            self.advanced.pack_forget()
+        if tab == 'Cadastro':
+            self.show_page(self.cadastro_page)
+        elif tab == 'Resultados':
+            self.view_results()
         else:
-            self.advanced.pack(fill='x')
+            self.show_page(tab)
+            if tab == 'Etiquetas':
+                self.labels_tab.refresh()
+        self.tab_controls[tab].focus_set()
+
+    def motion_enabled(self):
+        return not self.settings['reduce_motion'] and client_animation_enabled()
+
+    def move_indicator(self, animate=True):
+        if self.nav_animation is not None:
+            self.root.after_cancel(self.nav_animation)
+            self.nav_animation = None
+        width = self.nav_track.winfo_width()
+        if width < 2:
+            return
+        index = self.workspace_tabs.index(self.workspace.get())
+        start = self.nav_indicator.winfo_x()
+        target = round(index * width / len(self.workspace_tabs))
+        indicator_width = round((index + 1) * width / len(self.workspace_tabs)) - target
+        began = time.monotonic()
+
+        def frame():
+            self.nav_animation = None
+            elapsed = (time.monotonic() - began) / MOTION_FAST
+            if elapsed >= 1 or not animate or start == target or not self.motion_enabled():
+                self.nav_indicator.place(x=target, width=indicator_width, relheight=1)
+                return
+            x = start + (target - start) * motion_ease_enter(elapsed)
+            self.nav_indicator.place(x=round(x), width=indicator_width, relheight=1)
+            self.nav_animation = self.root.after(16, frame)
+
+        frame()
+
+    def section(self, parent, title):
+        card = self.card(parent)
+        card.pack(fill='x', pady=(SPACE_SM, 0))
+        content = tk.Frame(card, bg=C['surface'])
+        content.pack(fill='x', padx=SPACE_LG, pady=SPACE_MD)
+        self.label(content, title, 13, True).pack(anchor='w', pady=(0, 4))
+        return content
+
+    def build_settings(self, private_fonts):
+        page = self.pages['Configurações']
+        profile = self.section(page, 'Perfil do Mobility')
+        profile_row = tk.Frame(profile, bg=C['surface'])
+        profile_row.pack(fill='x')
+        self.label(profile_row, variable=self.profile_var, color=C['muted']).pack(
+            side='left', fill='x', expand=True)
+        self.button(profile_row, 'Usar integrado', self.reset_profile).pack(side='right')
+        self.button(profile_row, 'Selecionar perfil', self.choose_profile).pack(
+            side='right', padx=(0, SPACE_SM))
+
+        labels = self.section(page, 'Impressão de etiquetas')
+        self.preferred_model = tk.StringVar(self.root, self.settings['label_model'])
+        self.preferred_grouping = tk.BooleanVar(self.root, self.settings['labels_by_product'])
+        label_row = tk.Frame(labels, bg=C['surface'])
+        label_row.pack(fill='x')
+        self.label(label_row, 'Modelo padrão').pack(side='left', padx=(0, SPACE_SM))
+        ttk.Combobox(label_row, state='readonly', textvariable=self.preferred_model,
+                     values=tuple(model[0] for model in LABEL_MODELS), width=19).pack(side='left')
+        ttk.Checkbutton(label_row, text='Começar uma fileira por produto',
+                        variable=self.preferred_grouping).pack(side='left', padx=SPACE_LG)
+
+        appearance = self.section(page, 'Aparência')
+        self.reduce_motion = tk.BooleanVar(self.root, self.settings['reduce_motion'])
+        ttk.Checkbutton(appearance, text='Reduzir movimento',
+                        variable=self.reduce_motion).pack(anchor='w')
+        font_status = 'Corpo · {}     Títulos · {}'.format(self.body_font, self.heading_font)
+        if private_fonts:
+            font_status += '     |     {} fontes carregadas de arquivos locais'.format(private_fonts)
+        self.label(appearance, font_status, size=9, color=C['muted']).pack(
+            anchor='w', pady=(4, 0))
+        self.button(page, 'Salvar preferências', self.apply_preferences, True,
+                    background=C['bg']).pack(anchor='e', pady=(SPACE_SM, 0))
+
+    def apply_preferences(self):
+        settings = {'label_model': self.preferred_model.get(),
+                    'labels_by_product': self.preferred_grouping.get(),
+                    'reduce_motion': self.reduce_motion.get()}
+        try:
+            save_settings(settings_path(), settings)
+        except OSError as error:
+            self.feedback('Não foi possível salvar as preferências. {}'.format(error), 'failure')
+            return
+        previous = self.settings
+        self.settings = settings
+        changed = False
+        for key, variable in (('label_model', self.labels_tab.model),
+                              ('labels_by_product', self.labels_tab.by_product)):
+            if settings[key] != previous[key]:
+                variable.set(settings[key])
+                changed = True
+        if changed and self.labels_tab.batch is not None and not self.labels_tab.printing:
+            self.labels_tab.reset_preview()
+        self.move_indicator(animate=False)
+        if not self.motion_enabled() and self.progress_animation is not None:
+            self.root.after_cancel(self.progress_animation)
+            self.progress_animation = None
+            self.bar['value'] = self.progress_target
+        self.feedback('Preferências salvas.', 'success')
+
+    def reset_profile(self):
+        self.profile = None
+        self.profile_var.set('Integrado · novos habilitados')
+        self.update_mode()
+        self.feedback('Perfil integrado selecionado.', 'success')
 
     def new_sheet(self):
         self.show_page('Planilha', self.open_excel)
@@ -2875,6 +3054,11 @@ class CadastroWindow:
         self.style.configure('Mobility.Treeview.Heading', font=(self.body_font,9,'bold'), background=C['raised'], foreground=C['muted'], padding=6, relief='flat')
         self.style.map('Mobility.Treeview', background=[('selected',C['selected'])], foreground=[('selected',C['selected_ink'])])
         self.style.configure('Mobility.Horizontal.TProgressbar', background=C['accent'], troughcolor=C['raised'], bordercolor=C['raised'], lightcolor=C['accent'], darkcolor=C['accent'], thickness=9)
+        for control in ('TEntry', 'TCombobox', 'TCheckbutton'):
+            self.style.configure(control, font=(self.body_font, 10), foreground=C['text'],
+                                 background=C['surface'], fieldbackground=C['surface'],
+                                 bordercolor=C['strong'], padding=4)
+            self.style.map(control, bordercolor=[('focus', C['accent'])])
 
     def update_progress(self, target):
         if target == self.progress_target:
@@ -2889,7 +3073,7 @@ class CadastroWindow:
         def frame():
             self.progress_animation = None
             elapsed = (time.monotonic() - began) / MOTION_FAST
-            if elapsed >= 1 or not client_animation_enabled():
+            if elapsed >= 1 or not self.motion_enabled():
                 self.bar['value'] = target
                 return
             self.bar['value'] = start + (target - start) * motion_ease_enter(elapsed)
@@ -2976,7 +3160,9 @@ class CadastroWindow:
             try: template(Path(path), reference=self.reference); self.feedback('Modelo criado: '+Path(path).name,'success')
             except Exception as e: self.feedback(str(e),'failure')
 
-    def load(self, path=None):
+    def load(self, path=None, for_labels=False):
+        if self.running or self.labels_tab.printing:
+            return
         if path is None:
             path = filedialog.askopenfilename(parent=self.root, filetypes=[('Excel', '*.xlsx')])
         if not path:
@@ -3008,21 +3194,33 @@ class CadastroWindow:
         if prior_logs(self.excel):
             info += '  ·  Relatório de versão anterior encontrado'
         self.check_info.set(info)
+        self.cadastro_page = 'Conferência'
         self.start.configure(state='normal')
         try:
             history = self.restore_history()
         except ValueError as error:
             self.start.configure(state='disabled')
             self.resume_button.configure(state='disabled')
-            self.show_page('Resultado', self.open_report)
+            if not for_labels:
+                self.view_results()
             self.feedback(str(error), 'failure')
-            return
+        else:
+            self.show_loaded_batch(history, for_labels)
+        if for_labels:
+            self.labels_tab.refresh()
+            self.labels_tab.products.focus_set()
+
+    def show_loaded_batch(self, history, for_labels):
         if 'uncertain' in self.states.values():
-            self.show_page('Resultado', self.table)
+            if not for_labels:
+                self.view_results()
             self.feedback('Confira as linhas marcadas A conferir no Mobility antes de retomar.', 'warning')
         elif history or all(state == 'success' for state in self.states.values()):
-            self.show_page('Resultado', self.open_report)
+            if not for_labels:
+                self.view_results()
             self.feedback('Marcações anteriores carregadas.')
+        elif for_labels:
+            self.feedback('Planilha carregada. Confira a pré-visualização antes de imprimir.', 'success')
         else:
             self.show_page('Conferência', self.start)
             self.feedback('Confira os itens e escolha o modo de cadastro.')
@@ -3057,6 +3255,9 @@ class CadastroWindow:
 
     def run(self, resume=False):
         if self.running or not self.batch:
+            return
+        if self.labels_tab.printing:
+            self.feedback('Aguarde o envio das etiquetas antes de iniciar o cadastro.', 'warning')
             return
         automatic = self.mode.get() == 'automatic'
         config = self.profile if self.profile is not None else json.loads(PROFILE_EXAMPLE)
@@ -3101,7 +3302,8 @@ class CadastroWindow:
         self.stop_event = Event()
         self.decision = Queue()
         self.running = True
-        self.labels_button.configure(state='disabled')
+        for tab in ('Etiquetas', 'Configurações'):
+            self.tab_controls[tab].state(['disabled'])
         self.reviewing = False
         for control in self.mode_buttons:
             control.state(['disabled'])
@@ -3203,7 +3405,8 @@ class CadastroWindow:
 
     def finish(self, kind, payload):
         self.running = False
-        self.labels_button.configure(state='normal')
+        for tab in ('Etiquetas', 'Configurações'):
+            self.tab_controls[tab].state(['!disabled'])
         self.reviewing = False
         self.review_panel.pack_forget()
         self.stop.configure(state='disabled')
@@ -3228,12 +3431,15 @@ class CadastroWindow:
             refreshed = read_batch(self.excel)
             if refreshed != self.batch:
                 raise ValueError('Os produtos da planilha mudaram. Abra o arquivo novamente.')
+            if self.labels_tab.batch is self.batch:
+                self.labels_tab.batch = refreshed
             self.batch = refreshed
             self.restore_history()
         except (ValueError, OSError) as error:
             self.start.configure(state='disabled')
             self.resume_button.configure(state='disabled')
             self.feedback(str(error), 'failure')
+        self.cadastro_page = 'Conferência'
         self.view_results()
 
     def request_stop(self):
@@ -3265,6 +3471,8 @@ class CadastroWindow:
         self.root.after_cancel(self.poll_job)
         if self.progress_animation is not None:
             self.root.after_cancel(self.progress_animation)
+        if self.nav_animation is not None:
+            self.root.after_cancel(self.nav_animation)
         self.root.destroy()
 
 
