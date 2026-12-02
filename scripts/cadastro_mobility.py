@@ -1,4 +1,4 @@
-# Versão 4.8.0
+# Versão 4.8.1
 """SilviaStore - Cadastro no Mobility, adaptado para Python 3.4.4 (32 bits).
 Dependencias: openpyxl 2.5.14, jdcal 1.4.1, et_xmlfile 1.0.1,
 pywinauto 0.6.8, six 1.12.0, comtypes 1.1.7 e pywin32 221 (32 bits).
@@ -34,8 +34,7 @@ from threading import Event, Thread
 try:
     from openpyxl import Workbook, load_workbook
     from openpyxl.utils import get_column_letter
-    from openpyxl.worksheet.table import Table, TableColumn, TableStyleInfo
-    from openpyxl.worksheet.datavalidation import DataValidation
+    from openpyxl.worksheet.table import Table, TableStyleInfo
 except ImportError as error:
     EXCEL_ERROR = str(error)
 else:
@@ -133,27 +132,17 @@ def search_key(value):
     return ascii_text.lower()
 
 
-def add_status_validation(sheet, column, last_row):
-    validation = DataValidation(type='list', formula1='"Não,A conferir,Sim"', allow_blank=True)
-    validation.showErrorMessage = True
-    validation.errorTitle = 'Estado inválido'
-    validation.error = 'Escolha Não, A conferir ou Sim.'
-    sheet.add_data_validation(validation)
-    letter = get_column_letter(column)
-    validation.add('{}2:{}{}'.format(letter, letter, max(101, last_row)))
-
-
 def template(path, rows=(), reference=None, validate=False):
     if EXCEL_ERROR is not None:
         raise RuntimeError('Dependencia Excel indisponivel: ' + EXCEL_ERROR)
     book = Workbook()
     sheet = book.active
     sheet.title = 'Produtos'
-    sheet.append(HEADERS + (STATUS_HEADER,))
+    sheet.append(HEADERS)
     sheet.freeze_panes = 'A2'
     last_row = max(101, len(rows) + 1)
     for row in rows:
-        sheet.append(tuple(row) + (PENDING,))
+        sheet.append(tuple(row))
         cells = sheet[sheet.max_row]
         if isinstance(row[0], str) and cells[0].value != row[0]:
             raise ValueError('Linha {}: o código de barras não cabe por inteiro em uma célula do Excel.'.format(
@@ -168,11 +157,8 @@ def template(path, rows=(), reference=None, validate=False):
         for row in range(2, last_row + 1):
             cell = sheet.cell(row, index)
             cell.number_format = column.number_format
-    status_column = len(FIELDS) + 1
-    sheet.column_dimensions[get_column_letter(status_column)].width = 28
-    add_status_validation(sheet, status_column, last_row)
     table = Table(displayName='CadastroProdutos',
-                  ref='A1:{}{}'.format(get_column_letter(status_column), last_row))
+                  ref='A1:{}{}'.format(get_column_letter(len(FIELDS)), last_row))
     table.tableStyleInfo = TableStyleInfo(name='TableStyleMedium2', showRowStripes=True)
     sheet.add_table(table)
     if validate:
@@ -224,7 +210,7 @@ def editor_rows(path):
             if prior_logs(path):
                 raise ValueError('Há relatórios deste arquivo. Abra pelo botão Abrir Excel.')
             try:
-                batch, _ = scan_batch(book)
+                batch = scan_batch(book)
             except ValueError:
                 batch = None
             if batch is not None and batch_log(batch).is_file():
@@ -336,7 +322,7 @@ def scan_batch(book):
         raise ValueError('\n'.join(errors))
     if not batch:
         raise ValueError('Nenhum produto preenchido.')
-    return batch, status_column
+    return batch
 
 
 def read_batch(path):
@@ -345,80 +331,16 @@ def read_batch(path):
     with path.open('rb') as source:
         book = load_workbook(source, read_only=True, keep_links=False)
         try:
-            return scan_batch(book)[0]
+            return scan_batch(book)
         finally:
             book.close()
 
 
-def excel_digest(path):
-    digest = hashlib.sha256()
-    with path.open('rb') as excel:
-        for block in iter(lambda: excel.read(128 * 1024), b''):
-            digest.update(block)
-    return digest.digest()
-
-
-class ExcelCheckpoint:
-    def __init__(self, path, book, column, digest):
-        self.path, self.book, self.column, self.digest = path, book, column, digest
-        self.sheet = book['Produtos']
-
-    def save(self):
-        # Save beside the source so a failed write never leaves a partial workbook.
-        temporary = None
-        try:
-            with tempfile.NamedTemporaryFile(dir=str(self.path.parent), suffix='.xlsx',
-                                             delete=False) as output:
-                temporary = Path(output.name)
-                self.book.save(output)
-                output.flush()
-                os.fsync(output.fileno())
-            digest = excel_digest(temporary)
-            if excel_digest(self.path) != self.digest:
-                raise ValueError('A planilha mudou durante o lote. Confira o Excel e o relatório.')
-            os.replace(str(temporary), str(self.path))
-            self.digest = digest
-        except OSError as error:
-            raise ValueError('Não foi possível atualizar o Excel. Feche a planilha e confira as permissões.') from error
-        finally:
-            if temporary is not None and temporary.exists():
-                temporary.unlink()
-
-    def initialize(self, batch, history):
-        changed = self.column is None
-        if self.column is None:
-            self.column = self.sheet.max_column + 1
-            letter = get_column_letter(self.column)
-            self.sheet.cell(1, self.column, STATUS_HEADER)
-            self.sheet.column_dimensions[letter].width = 28
-            add_status_validation(self.sheet, self.column, self.sheet.max_row)
-            # Extend the existing template table when the new column borders it.
-            tables = self.sheet._tables
-            for table in tables.values() if hasattr(tables, 'values') else tables:
-                if table.name == 'CadastroProdutos':
-                    match = re.fullmatch(r'A1:([A-Z]+)([0-9]+)', table.ref)
-                    if match and match.group(1) == get_column_letter(self.column - 1):
-                        table.ref = 'A1:{}{}'.format(letter, match.group(2))
-                        table.tableColumns.append(TableColumn(id=self.column, name=STATUS_HEADER))
-                        if table.autoFilter is not None:
-                            table.autoFilter.ref = table.ref
-        for line, item in batch:
-            mark = effective_mark(batch, history, line, item)
-            if mark != batch.marks[line]:
-                self.sheet.cell(line, self.column, mark).value = mark
-                changed = True
-        if changed:
-            self.save()
-
-    def mark(self, line, value):
-        self.sheet.cell(line, self.column).value = value
-        self.save()
-
-
 def preview(batch):
-    labels = ('Linha', 'Código de barras', 'Descrição (novo)', 'Qtd.', FIELDS['grupo'][0], 'Custo c/ impostos', 'Venda', 'NCM (novo)', STATUS_HEADER)
-    rows = [labels] + [(str(line),) + tuple(item.values()) + (batch.marks[line] or PENDING,)
-                      for line, item in batch]
+    labels = ('Linha',) + HEADERS + ('Status do lote',)
+    history = batch_history(batch_log(batch), batch)
+    rows = [labels] + [(str(line),) + tuple(item.values()) +
+                      (effective_mark(batch, history, line, item),) for line, item in batch]
     widths = [max(map(len, column)) for column in zip(*rows)]
     for row in rows:
         print('  '.join(value.ljust(width) for value, width in zip(row, widths)))
@@ -493,7 +415,8 @@ def batch_history(log, batch, reasons=None):
     expected = {item['codigo_barras'] for _, item in batch}
     states = {}
     allowed = {'em_andamento', 'em_revisao', 'confirmacao_automatica_iniciada',
-               'confirmacao_manual_iniciada', 'gravacao_a_conferir', 'interrompido_pelo_operador', 'interrompido', 'confirmado'}
+               'confirmacao_manual_iniciada', 'gravacao_a_conferir', 'interrompido_pelo_operador', 'interrompido',
+               'liberado_para_retomar', 'confirmado'}
     try:
         with log.open('r', encoding='utf-8') as source:
             for line in source:
@@ -518,11 +441,33 @@ UNCERTAIN = {'em_revisao', 'confirmacao_automatica_iniciada',
 def effective_mark(batch, history, line, item):
     local = history.get(item['codigo_barras'])
     excel = batch.marks[line]
-    if local == 'confirmado' or excel == CONFIRMED:
+    if local == 'confirmado':
         return CONFIRMED
-    if local in UNCERTAIN or excel == CHECK_SAVE:
+    if local in UNCERTAIN:
+        return CHECK_SAVE
+    if excel == CONFIRMED and local != 'liberado_para_retomar':
+        return CONFIRMED
+    # A marca da planilha antiga só inicia a conferência se ainda não houver histórico local.
+    if local is None and excel == CHECK_SAVE:
         return CHECK_SAVE
     return PENDING
+
+
+def batch_lock(log):
+    os.makedirs(str(log.parent), exist_ok=True)
+    return file_lock(log.parent / 'cadastro.lock', 'Já há um lote do Mobility em execução neste usuário.')
+
+
+def resolve_uncertain(batch, line, item, saved):
+    log = batch_log(batch)
+    with batch_lock(log):
+        history = batch_history(log, batch)
+        if effective_mark(batch, history, line, item) != CHECK_SAVE:
+            raise ValueError('A linha não está mais a conferir. Atualize os resultados.')
+        with log.open('a', encoding='utf-8') as journal:
+            record(journal, line, item, 'confirmado' if saved else 'liberado_para_retomar',
+                   motivo=('Gravação confirmada pelo operador no Mobility.' if saved else
+                           'Operador verificou no Mobility que a entrada não foi gravada.'))
 
 
 class BatchStopped(Exception):
@@ -537,41 +482,25 @@ def run_batch(excel, batch, profile_path, review, report, notify=None,
               allow_existing_log=False, automatic=False, stop_event=None, resume=False,
               confirm_from_program=False):
     log = batch_log(batch)
-    os.makedirs(str(log.parent), exist_ok=True)
-    excel = excel.resolve()
-    with file_lock(log.parent / 'cadastro.lock', 'Já há um lote do Mobility em execução neste usuário.'), \
-            file_lock(excel.with_suffix('.mobility.lock'), 'Esta planilha está em uso por outro lote.'):
-        if EXCEL_ERROR is not None:
-            raise RuntimeError('Dependência Excel indisponível: ' + EXCEL_ERROR)
-        digest = excel_digest(excel)
-        with excel.open('rb') as source:
-            book = load_workbook(source)
-        try:
-            current, column = scan_batch(book)
-            if current != batch or current.marks != batch.marks or excel_digest(excel) != digest:
-                raise ValueError('O Excel mudou. Abra novamente a planilha.')
-            history = batch_history(log, batch)
-            marks = [effective_mark(batch, history, line, item) for line, item in batch]
-            if CHECK_SAVE in marks:
-                raise ValueError('Há linha marcada A conferir. Verifique a gravação no Mobility antes de continuar.')
-            if history and not resume and PENDING in marks:
-                raise ValueError('Este lote já foi iniciado. Use Retomar pendentes na interface.')
-            if PENDING in marks and prior_logs(excel) and not allow_existing_log:
-                raise ValueError('Confira os relatórios anteriores antes de repetir o lote.')
-            checkpoint = ExcelCheckpoint(excel, book, column, digest)
-            if stop_event is not None and stop_event.is_set():
-                raise BatchStopped('Parada solicitada.')
-            checkpoint.initialize(batch, history)
-            return run_pending(batch, profile_path, review, report, notify,
-                               automatic, stop_event, log, history, checkpoint,
-                                confirm_from_program=confirm_from_program)
-        finally:
-            book.close()
+    with batch_lock(log):
+        current = read_batch(excel)
+        if current != batch or current.marks != batch.marks:
+            raise ValueError('Os dados do Excel mudaram. Abra novamente a planilha.')
+        history = batch_history(log, batch)
+        marks = [effective_mark(batch, history, line, item) for line, item in batch]
+        if CHECK_SAVE in marks:
+            raise ValueError('Há linhas a conferir. Verifique a gravação no Mobility e registre o resultado no app.')
+        if history and not resume and PENDING in marks:
+            raise ValueError('Este lote já foi iniciado. Use Retomar pendentes na interface.')
+        if PENDING in marks and prior_logs(excel) and not allow_existing_log:
+            raise ValueError('Confira os relatórios anteriores antes de repetir o lote.')
+        return run_pending(batch, profile_path, review, report, notify,
+                           automatic, stop_event, log, history,
+                           confirm_from_program=confirm_from_program)
 
 
 def run_pending(batch, profile_path, review, report, notify,
-                automatic, stop_event, log, history, checkpoint,
-                confirm_from_program=False):
+                automatic, stop_event, log, history, confirm_from_program=False):
     def check_stop():
         if stop_event is not None and stop_event.is_set():
             raise BatchStopped('Parada solicitada. Confira a edição atual no Mobility.')
@@ -605,7 +534,6 @@ def run_pending(batch, profile_path, review, report, notify,
 
             def before_confirm():
                 nonlocal confirmation_pending
-                checkpoint.mark(line, CHECK_SAVE)
                 confirmation_pending = True
                 record(journal, line, item, 'confirmacao_automatica_iniciada' if automatic
                        else 'confirmacao_manual_iniciada')
@@ -626,7 +554,6 @@ def run_pending(batch, profile_path, review, report, notify,
                     stage('Aguardando confirmação no programa' if confirm_from_program
                           else 'Aguardando revisão manual no Mobility')
                     check_stop()
-                    checkpoint.mark(line, CHECK_SAVE)
                     confirmation_pending = True
                     record(journal, line, item, 'em_revisao')
                     if not review(item, result):
@@ -664,11 +591,6 @@ def run_pending(batch, profile_path, review, report, notify,
                     stage('Falha: ' + message)
                 return confirmed, log, False
             record(journal, line, item, 'confirmado', **result)
-            try:
-                checkpoint.mark(line, CONFIRMED)
-            except ValueError as error:
-                raise ValueError('Linha {} gravada no Mobility. Atualize a marcação pelo resultado do lote. {}'.format(
-                    line, error)) from error
             confirmed += 1
             message = 'Conferido no Mobility'
             if notify is not None:
@@ -686,6 +608,7 @@ def cli():
         command.add_argument('excel', type=Path, nargs='?')
         if name == 'importar':
             command.add_argument('--perfil', type=Path, required=True)
+            command.add_argument('--retomar', action='store_true')
     inspect = commands.add_parser('inspecionar')
     inspect.add_argument('--executavel', type=Path, required=True)
     commands.add_parser('perfil')
@@ -723,7 +646,8 @@ def cli():
             return input('Depois, digite GRAVADO para continuar o lote: ').strip() == 'GRAVADO'
 
         count, log, completed = run_batch(args.excel, batch, args.perfil, review,
-                                          lambda line, message: print('Linha {}: {}'.format(line, message), flush=True))
+                                          lambda line, message: print('Linha {}: {}'.format(line, message), flush=True),
+                                          resume=args.retomar)
         print('{} produto(s) confirmado(s). Relatório: {}'.format(count, log.resolve()))
         if not completed:
             sys.exit(1)
@@ -1052,9 +976,9 @@ class Profile:
             literal = ''.join('{' + ch + '}' if ch in '+^%~(){}' else ch for ch in query)
             send_keys(literal, with_spaces=True, pause=0.05, vk_packet=True)
             if search_key(self.normalize(edit.window_text())) == search_key(query):
-                stage('No Mobility, selecione o grupo para {!r} e clique em OK (F11).'.format(query))
+                stage('Aguardando você selecionar o grupo para {!r} no Mobility e pressionar F11.'.format(query))
             else:
-                stage('No Mobility, localize {!r} na lista de grupos, selecione e clique em OK (F11).'.format(query))
+                stage('No Mobility, localize {!r} na lista, selecione o grupo e pressione F11.'.format(query))
             self.wait_for_group_choice(app, form, picker, parent)
         if form.wrapper_object().handle != parent.handle or self.dialogs(app):
             raise ValueError('O formulário do produto mudou durante a seleção do grupo.')
@@ -2560,7 +2484,7 @@ class LabelTab:
 class CadastroWindow:
     def __init__(self, root, private_fonts=0):
         self.root = root
-        root.title('SilviaStore | Cadastro Mobility 4.8.0')
+        root.title('SilviaStore | Cadastro Mobility 4.8.1')
         root.configure(bg=C['bg'])
         width = min(1240, root.winfo_screenwidth()-50)
         height = min(680, root.winfo_screenheight()-100)
@@ -2681,7 +2605,7 @@ class CadastroWindow:
         upload_text = tk.Frame(upload_body, bg=C['surface'])
         upload_text.pack(side='left', fill='x', expand=True)
         self.label(upload_text, 'Importar planilha', 16, True).pack(anchor='w', pady=(0, 4))
-        self.label(upload_text, 'Selecione o arquivo .xlsx com os dados na aba Produtos.',
+        self.label(upload_text, 'Selecione um .xlsx com os dados na aba Produtos. O arquivo é somente leitura.',
                    color=C['muted']).pack(anchor='w')
         self.open_excel = self.button(upload_text, 'Abrir Excel', self.load, True)
         self.open_excel.pack(anchor='w', pady=(SPACE_MD, 0))
@@ -2764,6 +2688,10 @@ class CadastroWindow:
                                        background=C['bg'])
         self.open_report.pack(side='left', padx=8)
         self.open_report.configure(state='disabled')
+        self.resolve_button = self.button(result_actions, 'Resolver linha', self.review_uncertain,
+                                          background=C['bg'])
+        self.resolve_button.pack(side='left')
+        self.resolve_button.configure(state='disabled')
         self.resume_button = self.button(result_actions, 'Retomar pendentes', lambda: self.run(True),
                                          True, background=C['bg'])
         self.resume_button.pack(side='right')
@@ -2941,6 +2869,7 @@ class CadastroWindow:
     def view_results(self):
         self.result_back.configure(text='Voltar ao cadastro' if self.running else 'Outra planilha')
         self.show_page('Resultado', self.table)
+        self.show_row_detail()
 
     def result_return(self):
         if self.running:
@@ -2960,7 +2889,7 @@ class CadastroWindow:
         table = ttk.Treeview(inset, columns=fields, show='headings', height=5,
                              selectmode='browse', style='Mobility.Treeview')
         labels = {'etapa': ('Status', 170), 'linha': ('Linha', 50),
-                  'confirmado': ('Confirmado?', 105), 'motivo': ('Resultado / motivo', 260)}
+                  'confirmado': ('Status no app', 135), 'motivo': ('Resultado / motivo', 260)}
         labels.update({key: (label.replace(' *', ''), max(100, min(245, width * 6)))
                        for key, (label, width) in FIELDS.items()})
         for key in fields:
@@ -2982,9 +2911,38 @@ class CadastroWindow:
 
     def show_row_detail(self, event=None):
         selection = self.table.selection()
-        if selection:
-            line = int(selection[0])
-            self.result_detail.set(self.row_details.get(line, 'Linha {}.'.format(line)))
+        line = int(selection[0]) if selection else None
+        text = self.row_details.get(line, 'Linha {}.'.format(line)) if line is not None else ''
+        self.result_detail.set(text)
+        resolve = not self.running and self.states.get(line) == 'uncertain'
+        self.resolve_button.configure(state='normal' if resolve else 'disabled')
+
+    def review_uncertain(self):
+        selection = self.table.selection()
+        if self.running or not selection:
+            return
+        line = int(selection[0])
+        if self.states.get(line) != 'uncertain':
+            return
+        item = self.items_by_line[line]
+        answer = messagebox.askyesnocancel(
+            'Resolver linha {}'.format(line),
+            'Confira no Mobility a entrada do produto {} ({} unidade(s)).\n\n'
+            'A gravação desta entrada foi concluída?\n'
+            'Sim: marcar como confirmado. Não: liberar nova tentativa.\n'
+            'Se ainda houver dúvida, escolha Cancelar.'.format(item['codigo_barras'],
+                                                                item['quantidade']),
+            icon='warning', default='cancel', parent=self.root)
+        if answer is None:
+            return
+        try:
+            resolve_uncertain(self.batch, line, item, answer)
+            self.restore_history()
+        except (OSError, ValueError) as error:
+            self.feedback(str(error), 'failure')
+            return
+        self.feedback('Linha {} confirmada.'.format(line) if answer else
+                      'Linha {} liberada para retomar.'.format(line), 'success')
 
     def update_mode(self):
         automatic = self.mode.get() == 'automatic'
@@ -2995,7 +2953,7 @@ class CadastroWindow:
             message = 'Confira cada produto e clique em Confirmar e avançar. O programa grava e verifica antes de seguir.'
         if pilot:
             message += ' O perfil selecionado está em teste unitário; lotes maiores exigem autorização.'
-        self.mode_hint.set(message + '\nPara pesquisa por nome, escolha o grupo na lista do Mobility.')
+        self.mode_hint.set(message + '\nPara grupo informado por nome, selecione-o no Mobility e pressione F11.')
 
     def label(self,parent,text='',size=10,bold=False,color=None,bg=None,variable=None,**kw):
         family = self.heading_font if bold and size >= 11 else self.body_font
@@ -3115,9 +3073,8 @@ class CadastroWindow:
             self.table.set(iid, 'etapa', label)
             self.table.set(iid, 'motivo', message or label)
             self.table.item(iid, tags=(state,))
-            if state in ('success', 'uncertain'):
-                self.check_table.set(iid, 'confirmado', CONFIRMED if state == 'success' else CHECK_SAVE)
-                self.check_table.item(iid, tags=(state,))
+            self.check_table.set(iid, 'confirmado', label)
+            self.check_table.item(iid, tags=(state,))
             self.row_details[line] = 'Linha {} · {}'.format(line, message or label)
             if iid in self.table.selection():
                 self.show_row_detail()
@@ -3132,26 +3089,27 @@ class CadastroWindow:
             self.open_report.configure(state='disabled')
         reasons = {}
         history = batch_history(log, self.batch, reasons)
-        blocked, pending, needs_sync = False, False, False
+        blocked, pending = False, False
         for line, item in self.batch:
             code = item['codigo_barras']
             status = history.get(code)
             mark = effective_mark(self.batch, history, line, item)
             if mark == CONFIRMED:
-                self.set_row(line, 'success', 'Confirmado')
-                needs_sync |= self.batch.marks[line] != CONFIRMED
+                self.set_row(line, 'success', 'Confirmado', reasons.get(code))
             elif mark == CHECK_SAVE:
                 blocked = True
                 if self.states[line] != 'uncertain':
                     self.set_row(line, 'uncertain', 'A conferir', reasons.get(code) or
-                                 'Confira a gravação no Mobility e reabra a planilha com a marcação atualizada.')
+                                 'Verifique esta entrada no Mobility e use Resolver linha no app.')
             else:
                 pending = True
                 if status == 'interrompido' and self.states[line] != 'failure':
-                    self.set_row(line, 'failure', 'Falha', reasons[code])
+                    self.set_row(line, 'failure', 'Falha', reasons.get(code))
+                elif self.states[line] == 'uncertain':
+                    self.set_row(line, 'pending', 'Pendente', reasons.get(code))
         self.start.configure(state='normal' if pending and not history and not blocked else 'disabled')
-        self.resume_button.configure(text='Atualizar marcações' if not pending and needs_sync else 'Retomar pendentes',
-                                     state='normal' if not blocked and (needs_sync or history and pending) else 'disabled')
+        self.resume_button.configure(state='normal' if pending and history and not blocked else 'disabled')
+        self.show_row_detail()
         return history
 
     def create(self):
@@ -3185,7 +3143,7 @@ class CadastroWindow:
                 table.delete(*children)
         for line, item in batch:
             self.check_table.insert('', 'end', iid=str(line),
-                                    values=(line, batch.marks[line] or PENDING) + tuple(item.values()))
+                                    values=(line, 'Pendente') + tuple(item.values()))
             self.table.insert('', 'end', iid=str(line),
                               values=('Pendente', line, item['codigo_barras'], item['descricao'], 'Aguardando cadastro'))
             self.states[line] = 'pending'
@@ -3214,11 +3172,11 @@ class CadastroWindow:
         if 'uncertain' in self.states.values():
             if not for_labels:
                 self.view_results()
-            self.feedback('Confira as linhas marcadas A conferir no Mobility antes de retomar.', 'warning')
+            self.feedback('Verifique no Mobility e registre o resultado em Resolver linha antes de retomar.', 'warning')
         elif history or all(state == 'success' for state in self.states.values()):
             if not for_labels:
                 self.view_results()
-            self.feedback('Marcações anteriores carregadas.')
+            self.feedback('Histórico do lote carregado.')
         elif for_labels:
             self.feedback('Planilha carregada. Confira a pré-visualização antes de imprimir.', 'success')
         else:
@@ -3272,7 +3230,9 @@ class CadastroWindow:
         if CHECK_SAVE in marks or (history and pending and not resume):
             self.feedback('Confira o histórico do lote antes de continuar.', 'warning')
             return
-        if pending and config.get('teste_unitario', True) and pending != 1:
+        if not pending:
+            return
+        if config.get('teste_unitario', True) and pending != 1:
             if not messagebox.askyesno('Autorizar lote com vários produtos',
                                        'O perfil selecionado está em teste unitário. Liberar {} produtos '
                                        'pendentes somente nesta execução?'.format(pending),
@@ -3309,8 +3269,9 @@ class CadastroWindow:
             control.state(['disabled'])
         self.stop.configure(state='normal')
         self.resume_button.configure(state='disabled')
+        self.resolve_button.configure(state='disabled')
         self.current_item.set('Aguardando primeiro produto')
-        self.live_stage.set('Preparando a planilha.' if pending else 'Atualizando as marcações.')
+        self.live_stage.set('Conferindo os dados da planilha.')
         self.show_page('Cadastro', self.stop)
         self.feedback(self.live_stage.get())
         Thread(target=self.work, args=(config, bool(logs), automatic, resume), daemon=True).start()
@@ -3428,12 +3389,6 @@ class CadastroWindow:
             elif self.status.get() == STOPPING:
                 self.feedback('Lote interrompido. Confira o estado do Mobility.', 'warning')
         try:
-            refreshed = read_batch(self.excel)
-            if refreshed != self.batch:
-                raise ValueError('Os produtos da planilha mudaram. Abra o arquivo novamente.')
-            if self.labels_tab.batch is self.batch:
-                self.labels_tab.batch = refreshed
-            self.batch = refreshed
             self.restore_history()
         except (ValueError, OSError) as error:
             self.start.configure(state='disabled')
