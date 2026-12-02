@@ -1,4 +1,4 @@
-# Versão 4.6.0
+# Versão 4.6.1
 """SilviaStore - Cadastro no Mobility, adaptado para Python 3.4.4 (32 bits).
 Dependencias: openpyxl 2.5.14, jdcal 1.4.1, et_xmlfile 1.0.1,
 pywinauto 0.6.8, six 1.12.0, comtypes 1.1.7 e pywin32 221 (32 bits).
@@ -43,13 +43,15 @@ FIELDS = OrderedDict([
     ('codigo_barras', ('Código de barras *', 22)),
     ('descricao', ('Descrição (novo)', 38)),
     ('quantidade', ('Quantidade comprada *', 25)),
-    ('grupo', ('Código do grupo (novo)', 26)),
+    ('grupo', ('Grupo (código ou nome)', 30)),
     ('compra', ('Custo com impostos *', 24)),
     ('venda', ('Preço de venda *', 22)),
     ('ncm', ('NCM (novo)', 16)),
 ])
 HEADERS = tuple(label for label, width in FIELDS.values())
 LEGACY_HEADERS = tuple('Grupo (novo)' if key == 'grupo' else FIELDS[key][0] for key in FIELDS)
+CODE_ONLY_HEADERS = tuple('Código do grupo (novo)' if key == 'grupo' else FIELDS[key][0] for key in FIELDS)
+PRODUCT_HEADERS = (HEADERS, LEGACY_HEADERS, CODE_ONLY_HEADERS)
 STATUS_HEADER = 'Confirmado no Mobility?'
 PENDING, CHECK_SAVE, CONFIRMED = 'Não', 'A conferir', 'Sim'
 NCM_SOURCE = 'https://portalunico.siscomex.gov.br/classif/api/publico/nomenclatura/download/json'
@@ -206,7 +208,7 @@ def editor_rows(path):
                 raise ValueError('Use a aba Produtos do modelo.')
             rows = book['Produtos'].iter_rows()
             header = tuple(cell.value for cell in next(rows, ()))
-            if header[:len(FIELDS)] not in (HEADERS, LEGACY_HEADERS):
+            if header[:len(FIELDS)] not in PRODUCT_HEADERS:
                 raise ValueError('Os cabeçalhos devem corresponder ao modelo, na mesma ordem.')
             if header.count(STATUS_HEADER) > 1:
                 raise ValueError('Mantenha somente uma coluna "{}".'.format(STATUS_HEADER))
@@ -284,7 +286,7 @@ def scan_batch(book):
     sheet = book['Produtos']
     header = next(sheet.iter_rows(min_row=1, max_row=1), ())
     headers = tuple(cell.value for cell in header)
-    if headers[:len(FIELDS)] not in (HEADERS, LEGACY_HEADERS):
+    if headers[:len(FIELDS)] not in PRODUCT_HEADERS:
         raise ValueError('Os cabeçalhos devem corresponder ao modelo, na mesma ordem.')
     if headers.count(STATUS_HEADER) > 1:
         raise ValueError('Mantenha somente uma coluna "{}".'.format(STATUS_HEADER))
@@ -400,7 +402,7 @@ class ExcelCheckpoint:
 
 
 def preview(batch):
-    labels = ('Linha', 'Código de barras', 'Descrição (novo)', 'Qtd.', 'Grupo (novo)', 'Custo c/ impostos', 'Venda', 'NCM (novo)', STATUS_HEADER)
+    labels = ('Linha', 'Código de barras', 'Descrição (novo)', 'Qtd.', FIELDS['grupo'][0], 'Custo c/ impostos', 'Venda', 'NCM (novo)', STATUS_HEADER)
     rows = [labels] + [(str(line),) + tuple(item.values()) + (batch.marks[line] or PENDING,)
                       for line, item in batch]
     widths = [max(map(len, column)) for column in zip(*rows)]
@@ -426,7 +428,10 @@ def review_text(item, result):
              'Preço de custo com impostos: R$ {}'.format(item['compra']),
              'Preço de venda: R$ {}'.format(item['venda'])]
     if result['tipo'] == 'novo':
-        lines.extend(('Grupo: {}'.format(item['grupo']), 'NCM: {}'.format(item['ncm'])))
+        code = result['codigo_grupo']
+        name = result.get('nome_grupo')
+        group = '{} — {}'.format(code, name) if name else code
+        lines.extend(('Grupo: {}'.format(group), 'NCM: {}'.format(item['ncm'])))
     return '\n'.join(lines)
 
 
@@ -972,13 +977,15 @@ class Profile:
         rect = control.rectangle()
         self.click_visible(control, (rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
 
-    def choose_group(self, app, form, barcode, code, stage):
+    def choose_group(self, app, form, barcode, query, stage):
         from pywinauto.keyboard import send_keys
 
+        by_code = re.fullmatch(r'[0-9]+', query) is not None
         parent = form.wrapper_object()
         if self.sector_picker(app) is not None or not parent.is_enabled() or self.dialogs(app):
             raise ValueError('Resolva a janela pendente antes de selecionar o grupo.')
         self.verify(form, 'codigo_atual', barcode)
+        initial_code = self.field(form, 'grupo', ready=False).window_text().strip() if not by_code else ''
         # Botão sem rótulo Win32, imediatamente à direita da descrição do grupo.
         choose = self.locate_control(form, 'Escolher grupo', {'class_name': 'TBitBtn'},
                                      [234, 348, 262, 370], timeout=4)
@@ -991,7 +998,7 @@ class Profile:
         sectors = app.window(handle=picker.handle)
         edit = self.locate_control(sectors, 'Pesquisa de grupo', {'class_name': 'TAdvEdit'},
                                    [7, 323, 176, 344], timeout=4, window_size=(675, 516))
-        stage('Pesquisando o grupo {} em Setores'.format(code))
+        stage('Pesquisando o grupo {} em Setores'.format(query))
         self.click_center(edit)
         self.check_stop()
         if not edit.has_keyboard_focus() or self.dialogs(app):
@@ -1000,19 +1007,27 @@ class Profile:
         self.check_stop()
         if not edit.has_keyboard_focus():
             raise ValueError('Foco perdido no campo Pesquisa de grupo.')
-        send_keys(str(int(code)), pause=0.05, vk_packet=False)
-        if not self.matches('grupo', edit.window_text().strip(), code) or self.dialogs(app):
-            raise ValueError('O Mobility não manteve o código {} no campo Pesquisa.'.format(code))
-
-        ok = self.locate_control(sectors, 'OK de Setores', {'class_name': 'TAdvGlowButton'},
-                                 [463, 455, 563, 493], timeout=4, window_size=(675, 516))
-        if not re.fullmatch(r'Ok\s*\(F11\)', ok.window_text().replace('&', '').strip(), re.IGNORECASE):
-            raise ValueError('O botão OK (F11) não foi identificado em Setores.')
-        if self.dialogs(app):
-            raise ValueError('Diálogo inesperado durante a pesquisa do grupo.')
-        self.click_center(ok)
-        if not self.wait_for(lambda: self.sector_picker(app) is None and parent.is_enabled(), 4):
-            raise ValueError('O Mobility manteve Setores aberto após o OK.')
+        if by_code:
+            send_keys(query.lstrip('0'), pause=0.05, vk_packet=False)
+            if not self.matches('grupo', edit.window_text().strip(), query) or self.dialogs(app):
+                raise ValueError('O Mobility não manteve o código {} no campo Pesquisa.'.format(query))
+            ok = self.locate_control(sectors, 'OK de Setores', {'class_name': 'TAdvGlowButton'},
+                                     [463, 455, 563, 493], timeout=4, window_size=(675, 516))
+            if not re.fullmatch(r'Ok\s*\(F11\)', ok.window_text().replace('&', '').strip(), re.IGNORECASE):
+                raise ValueError('O botão OK (F11) não foi identificado em Setores.')
+            if self.dialogs(app):
+                raise ValueError('Diálogo inesperado durante a pesquisa do grupo.')
+            self.click_center(ok)
+            if not self.wait_for(lambda: self.sector_picker(app) is None and parent.is_enabled(), 4):
+                raise ValueError('O Mobility manteve Setores aberto após o OK.')
+        else:
+            literal = ''.join('{' + ch + '}' if ch in '+^%~(){}' else ch for ch in query)
+            send_keys(literal, with_spaces=True, pause=0.05, vk_packet=True)
+            if search_key(self.normalize(edit.window_text())) == search_key(query):
+                stage('No Mobility, selecione o grupo para {!r} e clique em OK (F11).'.format(query))
+            else:
+                stage('No Mobility, localize {!r} na lista de grupos, selecione e clique em OK (F11).'.format(query))
+            self.wait_for_group_choice(app, form, picker, parent)
         if form.wrapper_object().handle != parent.handle or self.dialogs(app):
             raise ValueError('O formulário do produto mudou durante a seleção do grupo.')
 
@@ -1022,7 +1037,41 @@ class Profile:
         if form.wrapper_object().handle != parent.handle or not parent.is_enabled() or self.dialogs(app):
             raise ValueError('O formulário do produto mudou ao voltar à aba Cadastro.')
         self.verify(form, 'codigo_atual', barcode)
-        self.verify(form, 'grupo', code)
+        if by_code:
+            return self.verify(form, 'grupo', query), None
+        code = self.field(form, 'grupo', ready=False).window_text().strip()
+        if not re.fullmatch(r'[0-9]+', code) or not code.lstrip('0'):
+            raise ValueError('Nenhum grupo foi aplicado. Pesquise novamente e selecione um grupo.')
+        if code.lstrip('0') == initial_code.lstrip('0'):
+            raise ValueError('O grupo permaneceu igual ao inicial. Para usar esse grupo, informe seu código na coluna D.')
+        name = self.group_name(form)
+        if search_key(query) not in search_key(self.normalize(name)):
+            raise ValueError('O grupo selecionado ({}) não corresponde à pesquisa {!r}.'.format(name or code, query))
+        return code, name
+
+    def wait_for_group_choice(self, app, form, picker, parent):
+        while True:
+            self.check_stop()
+            if self.dialogs(app) or not form.exists(timeout=0):
+                raise ValueError('A seleção de grupo foi interrompida no Mobility.')
+            current = self.sector_picker(app)
+            if current is None:
+                if not self.wait_for(parent.is_enabled, 4):
+                    raise ValueError('O cadastro permaneceu bloqueado ao fechar Setores.')
+                return
+            if current.handle != picker.handle:
+                raise ValueError('A janela Setores mudou durante a pesquisa.')
+            time.sleep(0.15)
+
+    def group_name(self, form):
+        # The group description is the read-only field between its code and the picker button.
+        return self.locate_control(form, 'Nome do grupo', {'class_name': 'TAdvEdit'},
+                                   [67, 349, 230, 370], ready=False, timeout=4).window_text().strip()
+
+    def verify_group(self, form, result):
+        self.verify(form, 'grupo', result['codigo_grupo'])
+        if result.get('nome_grupo') and self.group_name(form) != result['nome_grupo']:
+            raise ValueError('O nome do grupo mudou após a seleção. Confira a edição no Mobility.')
 
     def lookup_result(self, app, code):
         deadline = time.monotonic()+6
@@ -1066,9 +1115,10 @@ class Profile:
             missing = [k for k in ('descricao','grupo','ncm') if not item[k]]
             if missing:
                 raise ValueError('Produto novo. Complete: '+', '.join(missing))
-            if not re.fullmatch(r'[0-9]+', item['grupo']) or not int(item['grupo']):
-                raise ValueError('Código do grupo (novo): informe na coluna D um código de grupo '
-                                 'cadastrado no Mobility, maior que zero.')
+            group_input = item['grupo']
+            if (re.fullmatch(r'[0-9]+', group_input) and not group_input.lstrip('0')
+                    or not any(char.isalnum() for char in group_input)):
+                raise ValueError('Grupo: informe na coluna D um código maior que zero ou parte do nome.')
             candidates = [c for c in dialog.descendants() if c.class_name()=='Button' and c.control_id()==6 and c.window_text()=='&Sim' and c.is_visible() and c.is_enabled()]
             if len(candidates)!=1:
                 raise ValueError('Botao Sim nao identificado com seguranca.')
@@ -1089,9 +1139,10 @@ class Profile:
         stock = item['quantidade'] if is_new else stock_after_receipt(current,item['quantidade'])
         stage('Preenchendo o estoque')
         self.write(form, 'estoque', stock)
+        group = None
         if is_new:
             stage('Selecionando o grupo em Setores')
-            self.choose_group(app, form, item['codigo_barras'], item['grupo'], stage)
+            group = self.choose_group(app, form, item['codigo_barras'], item['grupo'], stage)
         stage('Abrindo a aba Custos')
         self.tab(form, 'custos')
         if self.dialogs(app):
@@ -1115,6 +1166,8 @@ class Profile:
         stage('Conferindo os dados do produto')
         result = {'tipo':'novo' if is_new else 'existente','descricao_etiqueta':description,
                   'estoque_anterior':None if is_new else current,'estoque_enviado':stock,'verificacao':'operador'}
+        if group is not None:
+            result['codigo_grupo'], result['nome_grupo'] = group
         self.verify_prepared(app, form, item, result)
         return form, result
 
@@ -1128,7 +1181,7 @@ class Profile:
         self.verify(form,'estoque',result['estoque_enviado'])
         if is_new:
             self.verify(form,'descricao',item['descricao'])
-            self.verify(form,'grupo',item['grupo'])
+            self.verify_group(form, result)
         self.tab(form,'custos')
         self.verify(form,'compra',item['compra'])
         self.verify(form,'venda',item['venda'])
@@ -1185,7 +1238,7 @@ class Profile:
         is_new = result['tipo'] == 'novo'
         if is_new:
             self.verify(form, 'descricao', item['descricao'])
-            self.verify(form, 'grupo', item['grupo'])
+            self.verify_group(form, result)
         self.tab(form, 'custos')
         self.verify(form, 'compra', item['compra'])
         self.verify(form, 'venda', item['venda'])
@@ -1809,7 +1862,7 @@ def save_error(text):
 class CadastroWindow:
     def __init__(self, root, private_fonts=0):
         self.root = root
-        root.title('SilviaStore | Cadastro de produtos 4.6.0')
+        root.title('SilviaStore | Cadastro de produtos 4.6.1')
         root.configure(bg=C['bg'])
         width = min(1240, root.winfo_screenwidth()-50)
         height = min(680, root.winfo_screenheight()-100)
@@ -1949,7 +2002,9 @@ class CadastroWindow:
         self.current_item = tk.StringVar(root)
         self.live_stage = tk.StringVar(root)
         self.label(live, variable=self.current_item, size=16, bold=True).pack(anchor='w', padx=16, pady=(12, 4))
-        self.label(live, variable=self.live_stage, color=C['muted']).pack(anchor='w', padx=16)
+        stage_label = self.label(live, variable=self.live_stage, color=C['muted'], justify='left')
+        stage_label.pack(fill='x', padx=16)
+        stage_label.bind('<Configure>', lambda event: stage_label.configure(wraplength=event.width))
         progress_header = tk.Frame(live, bg=C['surface'])
         progress_header.pack(fill='x', padx=16, pady=(8, 2))
         self.label(progress_header, variable=self.live_results, color=C['muted']).pack(side='left')
@@ -2102,7 +2157,7 @@ class CadastroWindow:
             message = 'Confira cada produto e clique em Confirmar e avançar. O programa grava e verifica antes de seguir.'
         if pilot:
             message += ' O perfil selecionado está em teste unitário; lotes maiores exigem autorização.'
-        self.mode_hint.set(message)
+        self.mode_hint.set(message + '\nPara pesquisa por nome, escolha o grupo na lista do Mobility.')
 
     def label(self,parent,text='',size=10,bold=False,color=None,bg=None,variable=None,**kw):
         family = self.heading_font if bold and size >= 11 else self.body_font
