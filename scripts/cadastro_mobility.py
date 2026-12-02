@@ -14,6 +14,7 @@ import io
 import json
 import os
 import re
+import shutil
 import struct
 import sys
 import traceback
@@ -104,6 +105,21 @@ def ncm_reference():
 def ncm_cache():
     local = os.environ.get('LOCALAPPDATA') or os.path.expanduser('~')
     return Path(local) / 'SilviaStore' / 'Mobility' / 'ncm-classif.json'
+
+
+def import_ncm_reference(path):
+    cache = ncm_cache()
+    os.makedirs(str(cache.parent), exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode='wb', dir=str(cache.parent), delete=False) as pending:
+        temporary = Path(pending.name)
+    try:
+        shutil.copyfile(str(path), str(temporary))
+        reference = read_ncm_reference(temporary, cache.name)
+        os.replace(str(temporary), str(cache))
+        return reference
+    finally:
+        if temporary.is_file():
+            temporary.unlink()
 
 
 def search_key(value):
@@ -1757,17 +1773,7 @@ class ProductEditor:
             if not name:
                 return
             try:
-                cache = ncm_cache()
-                os.makedirs(str(cache.parent), exist_ok=True)
-                with tempfile.NamedTemporaryFile(mode='wb', dir=str(cache.parent), delete=False) as pending:
-                    temporary = Path(pending.name)
-                try:
-                    temporary.write_bytes(Path(name).read_bytes())
-                    reference = read_ncm_reference(temporary, cache.name)
-                    os.replace(str(temporary), str(cache))
-                finally:
-                    if temporary.is_file():
-                        temporary.unlink()
+                reference = import_ncm_reference(Path(name))
             except Exception as error:
                 messagebox.showerror('Referência NCM', str(error), parent=dialog)
                 return
