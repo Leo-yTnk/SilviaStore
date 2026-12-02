@@ -1,4 +1,4 @@
-# Versão 4.4.0
+# Versão 4.5.0
 """SilviaStore - Cadastro no Mobility, adaptado para Python 3.4.4 (32 bits).
 Dependencias: openpyxl 2.5.14, jdcal 1.4.1, et_xmlfile 1.0.1,
 pywinauto 0.6.8, six 1.12.0, comtypes 1.1.7 e pywin32 221 (32 bits).
@@ -323,7 +323,7 @@ def batch_history(log, batch, reasons=None):
     expected = {item['codigo_barras'] for _, item in batch}
     states = {}
     allowed = {'em_andamento', 'em_revisao', 'confirmacao_automatica_iniciada',
-               'gravacao_a_conferir', 'interrompido_pelo_operador', 'interrompido', 'confirmado'}
+               'confirmacao_manual_iniciada', 'gravacao_a_conferir', 'interrompido_pelo_operador', 'interrompido', 'confirmado'}
     try:
         with log.open('r', encoding='utf-8') as source:
             for line in source:
@@ -341,7 +341,8 @@ def batch_history(log, batch, reasons=None):
     return states
 
 
-UNCERTAIN = {'em_revisao', 'confirmacao_automatica_iniciada', 'gravacao_a_conferir'}
+UNCERTAIN = {'em_revisao', 'confirmacao_automatica_iniciada',
+             'confirmacao_manual_iniciada', 'gravacao_a_conferir'}
 
 
 def effective_mark(batch, history, line, item):
@@ -363,7 +364,8 @@ class ConfirmationPending(Exception):
 
 
 def run_batch(excel, batch, profile_path, review, report, notify=None,
-              allow_existing_log=False, automatic=False, stop_event=None, resume=False):
+              allow_existing_log=False, automatic=False, stop_event=None, resume=False,
+              confirm_from_program=False):
     log = batch_log(batch)
     os.makedirs(str(log.parent), exist_ok=True)
     excel = excel.resolve()
@@ -391,13 +393,15 @@ def run_batch(excel, batch, profile_path, review, report, notify=None,
                 raise BatchStopped('Parada solicitada.')
             checkpoint.initialize(batch, history)
             return run_pending(batch, profile_path, review, report, notify,
-                               automatic, stop_event, log, history, checkpoint)
+                               automatic, stop_event, log, history, checkpoint,
+                                confirm_from_program=confirm_from_program)
         finally:
             book.close()
 
 
 def run_pending(batch, profile_path, review, report, notify,
-                automatic, stop_event, log, history, checkpoint):
+                automatic, stop_event, log, history, checkpoint,
+                confirm_from_program=False):
     def check_stop():
         if stop_event is not None and stop_event.is_set():
             raise BatchStopped('Parada solicitada. Confira a edição atual no Mobility.')
@@ -433,7 +437,8 @@ def run_pending(batch, profile_path, review, report, notify,
                 nonlocal confirmation_pending
                 checkpoint.mark(line, CHECK_SAVE)
                 confirmation_pending = True
-                record(journal, line, item, 'confirmacao_automatica_iniciada')
+                record(journal, line, item, 'confirmacao_automatica_iniciada' if automatic
+                       else 'confirmacao_manual_iniciada')
 
             record(journal, line, item, 'em_andamento')
             if notify is not None:
@@ -448,13 +453,20 @@ def run_pending(batch, profile_path, review, report, notify,
                     profile.verify_saved(app, item, result)
                     result['verificacao'] = 'releitura'
                 else:
-                    stage('Aguardando revisão manual no Mobility')
+                    stage('Aguardando confirmação no programa' if confirm_from_program
+                          else 'Aguardando revisão manual no Mobility')
                     check_stop()
                     checkpoint.mark(line, CHECK_SAVE)
                     confirmation_pending = True
                     record(journal, line, item, 'em_revisao')
                     if not review(item, result):
                         raise BatchStopped('Revisão interrompida. Confira a edição no Mobility.')
+                    if confirm_from_program:
+                        check_stop()
+                        stage('Reconferindo os dados antes de gravar')
+                        profile.verify_prepared(app, form, item, result)
+                        stage('Gravando produto autorizado no Mobility')
+                        profile.confirm(app, form, item['codigo_barras'], before_confirm)
                     stage('Verificando a gravação no Mobility')
                     profile.verify_saved(app, item, result)
                     result['verificacao'] = 'releitura'
@@ -950,9 +962,19 @@ class Profile:
             stage('Preenchendo o NCM')
             self.write(form, 'ncm', item['ncm'])
         stage('Conferindo os dados do produto')
+        result = {'tipo':'novo' if is_new else 'existente','descricao_etiqueta':description,
+                  'estoque_anterior':None if is_new else current,'estoque_enviado':stock,'verificacao':'operador'}
+        self.verify_prepared(app, form, item, result)
+        return form, result
+
+    def verify_prepared(self, app, form, item, result):
+        self.check_stop()
+        if self.dialogs(app) or not form.is_visible() or not form.is_enabled():
+            raise ValueError('Formulário indisponível ou diálogo aberto. Não confirme.')
+        is_new = result['tipo'] == 'novo'
         self.tab(form,'cadastro')
         self.verify(form,'codigo_atual',item['codigo_barras'])
-        self.verify(form,'estoque',stock)
+        self.verify(form,'estoque',result['estoque_enviado'])
         if is_new:
             self.verify(form,'descricao',item['descricao'])
             self.verify(form,'grupo',item['grupo'])
@@ -962,10 +984,7 @@ class Profile:
         if is_new:
             self.verify(form, 'ncm', item['ncm'])
         if self.dialogs(app):
-            raise ValueError('Dialogo inesperado antes da revisao. Nao confirme.')
-        result = {'tipo':'novo' if is_new else 'existente','descricao_etiqueta':description,
-                  'estoque_anterior':None if is_new else current,'estoque_enviado':stock,'verificacao':'operador'}
-        return form, result
+            raise ValueError('Diálogo inesperado antes da confirmação. Não confirme.')
 
     def click_form_button(self, app, form, title, code, before_click=None):
         self.check_stop()
@@ -1044,7 +1063,7 @@ PROFILE_EXAMPLE = r'''{
     "class_name": "Button",
     "control_id": 6
   },
-  "teste_unitario": true,
+  "teste_unitario": false,
   "permitir_novos": true,
   "campos": {
     "busca": {
@@ -1294,7 +1313,7 @@ def save_error(text):
 class CadastroWindow:
     def __init__(self, root, private_fonts=0):
         self.root = root
-        root.title('SilviaStore | Cadastro de produtos 4.4.0')
+        root.title('SilviaStore | Cadastro de produtos 4.5.0')
         root.configure(bg=C['bg'])
         width = min(1240, root.winfo_screenwidth()-50)
         height = min(680, root.winfo_screenheight()-100)
@@ -1435,7 +1454,7 @@ class CadastroWindow:
         self.bar.pack(fill='x', padx=16, pady=(0, 12))
 
         self.review_panel = Panel(running, C['amber_bg'], C['border'], C['bg'])
-        self.label(self.review_panel, 'Confira no Mobility', 13, True, C['amber'],
+        self.label(self.review_panel, 'Confirme este produto', 13, True, C['amber'],
                    C['amber_bg']).pack(anchor='w', padx=16, pady=(10, 2))
         review_content = tk.Frame(self.review_panel, bg=C['amber_bg'])
         review_content.pack(fill='both', expand=True, padx=16)
@@ -1447,7 +1466,7 @@ class CadastroWindow:
         self.review_box.pack(side='left', fill='both', expand=True)
         review_actions = tk.Frame(self.review_panel, bg=C['amber_bg'])
         review_actions.pack(fill='x', padx=16, pady=12)
-        self.review_approve = self.button(review_actions, 'Verificar gravação', self.answer, True,
+        self.review_approve = self.button(review_actions, 'Confirmar e avançar', self.answer, True,
                                           background=C['amber_bg'])
         self.review_approve.pack(side='right')
 
@@ -1557,13 +1576,13 @@ class CadastroWindow:
 
     def update_mode(self):
         automatic = self.mode.get() == 'automatic'
-        pilot = self.profile is None or self.profile.get('teste_unitario', True)
+        pilot = self.profile is not None and self.profile.get('teste_unitario', True)
         if automatic:
             message = 'Grava e verifica os itens sem aprovação por linha.'
         else:
-            message = 'Grave cada produto no Mobility. O aplicativo confere a gravação.'
+            message = 'Confira cada produto e clique em Confirmar e avançar. O programa grava e verifica antes de seguir.'
         if pilot:
-            message += ' O perfil atual permite testar um produto por vez.'
+            message += ' O perfil selecionado está em teste unitário; lotes maiores exigem autorização.'
         self.mode_hint.set(message)
 
     def label(self,parent,text='',size=10,bold=False,color=None,bg=None,variable=None,**kw):
@@ -1815,8 +1834,13 @@ class CadastroWindow:
             self.feedback('Confira o histórico do lote antes de continuar.', 'warning')
             return
         if pending and config.get('teste_unitario', True) and pending != 1:
-            self.feedback('Modo de teste. Use uma planilha com um único produto pendente.', 'warning')
-            return
+            if not messagebox.askyesno('Autorizar lote com vários produtos',
+                                       'O perfil selecionado está em teste unitário. Liberar {} produtos '
+                                       'pendentes somente nesta execução?'.format(pending),
+                                       icon='warning', parent=self.root, default='no'):
+                return
+            config = dict(config)
+            config['teste_unitario'] = False
         if pending and logs:
             message = ('Foram encontrados {} relatório(s) da versão anterior.\n\n'
                        'Confira no Mobility se esta entrada já foi gravada. Repeti-la pode somar '
@@ -1851,7 +1875,10 @@ class CadastroWindow:
 
     def work(self, config, permission, automatic, resume):
         def review(item, result):
-            self.events.put(('review', review_text(item, result) + '\n\n' + review_instructions()))
+            self.events.put(('review', review_text(item, result) + '\n\n' +
+                             'Confira os valores no Mobility sem clicar em Confirmar lá. '
+                             'Clique em Confirmar e avançar aqui para gravar este produto. '
+                             'O próximo só será preparado após verificar a gravação.'))
             while not self.stop_event.is_set():
                 try:
                     return self.decision.get(timeout=0.08)
@@ -1866,7 +1893,7 @@ class CadastroWindow:
             result = run_batch(self.excel, self.batch, config, review,
                                lambda line, stage:self.events.put(('stage', (line, stage))),
                                notify=notify, allow_existing_log=permission, automatic=automatic,
-                               stop_event=self.stop_event, resume=resume)
+                               stop_event=self.stop_event, resume=resume, confirm_from_program=True)
             self.events.put(('done', result))
         except BatchStopped as error:
             self.events.put(('stopped', str(error)))
@@ -1900,7 +1927,7 @@ class CadastroWindow:
                     self.review_panel.pack(fill='both', expand=True, pady=(SPACE_MD, 0))
                     self.root.lift()
                     self.review_approve.focus_set()
-                    self.feedback('Confira os valores no Mobility antes de gravar.', 'warning')
+                    self.feedback('Confira os valores. Confirme e avance por este programa.', 'warning')
                 elif kind in ('error', 'done', 'stopped'):
                     self.finish(kind, payload)
         finally:
@@ -1980,7 +2007,7 @@ class CadastroWindow:
         if self.reviewing:
             self.reviewing = False
             self.review_panel.pack_forget()
-            self.live_stage.set('Verificando a gravação no Mobility…')
+            self.live_stage.set('Confirmação recebida. Reconferindo antes de gravar…')
             self.stop.focus_set()
             self.decision.put(True)
 
