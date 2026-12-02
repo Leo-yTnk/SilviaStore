@@ -1,4 +1,4 @@
-# Versão 4.5.0
+# Versão 4.6.0
 """SilviaStore - Cadastro no Mobility, adaptado para Python 3.4.4 (32 bits).
 Dependencias: openpyxl 2.5.14, jdcal 1.4.1, et_xmlfile 1.0.1,
 pywinauto 0.6.8, six 1.12.0, comtypes 1.1.7 e pywin32 221 (32 bits).
@@ -8,7 +8,9 @@ Calibre o perfil local antes de iniciar. Teste em ambiente seguro.
 """
 
 import argparse
+import csv
 import hashlib
+import io
 import json
 import os
 import re
@@ -17,6 +19,8 @@ import sys
 import traceback
 import tempfile
 import time
+import unicodedata
+import webbrowser
 from contextlib import contextmanager
 from decimal import Decimal
 from pathlib import Path
@@ -47,6 +51,64 @@ HEADERS = tuple(label for label, width in FIELDS.values())
 LEGACY_HEADERS = tuple('Grupo (novo)' if key == 'grupo' else FIELDS[key][0] for key in FIELDS)
 STATUS_HEADER = 'Confirmado no Mobility?'
 PENDING, CHECK_SAVE, CONFIRMED = 'Não', 'A conferir', 'Sim'
+NCM_SOURCE = 'https://portalunico.siscomex.gov.br/classif/api/publico/nomenclatura/download/json'
+NCM_HELP = ('https://www.gov.br/receitafederal/pt-br/assuntos/aduana-e-comercio-exterior/'
+            'classificacao-fiscal-de-mercadorias/download-ncm-nomenclatura-comum-do-mercosul')
+NCM_STARTER = (
+    ('39241000', 'Utensílios de mesa ou de cozinha, de plástico'),
+    ('39249000', 'Outros artigos domésticos, de higiene ou de toucador, de plástico'),
+    ('69111010', 'Conjuntos para serviço de mesa ou de cozinha, de porcelana'),
+    ('69111090', 'Outros artigos para serviço de mesa ou de cozinha, de porcelana'),
+    ('69120000', 'Louça e outros artigos domésticos, de cerâmica, exceto porcelana'),
+    ('95051000', 'Artigos para festas de Natal'),
+)
+
+
+def read_ncm_reference(path, label=None):
+    with path.open('r', encoding='utf-8-sig') as source:
+        document = json.load(source)
+    entries = document.get('Nomenclaturas') if isinstance(document, dict) else None
+    if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
+        raise ValueError('Selecione o JSON da tabela vigente baixado do Classif.')
+    hierarchy, codes = {}, set()
+    for entry in entries:
+        label = entry.get('Codigo')
+        description = entry.get('Descricao')
+        if not isinstance(label, str) or not isinstance(description, str):
+            continue
+        code = label.replace('.', '')
+        description = ' '.join(description.lstrip('- ').split())
+        if description and re.fullmatch(r'[0-9]{2,8}', code):
+            hierarchy[code] = description
+            if len(code) == 8:
+                codes.add(code)
+    if not codes:
+        raise ValueError('O arquivo não contém códigos NCM de oito dígitos.')
+    rows = []
+    for code in sorted(codes):
+        context = [hierarchy[prefix] for length in (4, 5, 6, 7, 8)
+                   for prefix in (code[:length],) if prefix in hierarchy]
+        rows.append((code, ' / '.join(OrderedDict.fromkeys(context))))
+    date = document.get('Data_Ultima_Atualizacao') or document.get('Data_Ultima_Alteracao')
+    note = 'Classif · {}'.format(date) if date else 'Classif · arquivo {}'.format(label or path.name)
+    return rows, note
+
+
+def ncm_reference():
+    for snapshot in (ncm_cache(), Path(__file__).with_name('ncm-classif.json')):
+        if snapshot.is_file():
+            return read_ncm_reference(snapshot)
+    return NCM_STARTER, 'Seleção de referência para a loja · consulte a tabela vigente no Classif'
+
+
+def ncm_cache():
+    local = os.environ.get('LOCALAPPDATA') or os.path.expanduser('~')
+    return Path(local) / 'SilviaStore' / 'Mobility' / 'ncm-classif.json'
+
+
+def search_key(value):
+    ascii_text = unicodedata.normalize('NFKD', value).encode('ascii', 'ignore').decode('ascii')
+    return ascii_text.lower()
 
 
 def add_status_validation(sheet, column, last_row):
@@ -59,7 +121,7 @@ def add_status_validation(sheet, column, last_row):
     validation.add('{}2:{}{}'.format(letter, letter, max(101, last_row)))
 
 
-def template(path):
+def template(path, rows=(), reference=None, validate=False):
     if EXCEL_ERROR is not None:
         raise RuntimeError('Dependencia Excel indisponivel: ' + EXCEL_ERROR)
     book = Workbook()
@@ -67,21 +129,94 @@ def template(path):
     sheet.title = 'Produtos'
     sheet.append(HEADERS + (STATUS_HEADER,))
     sheet.freeze_panes = 'A2'
+    last_row = max(101, len(rows) + 1)
+    for row in rows:
+        sheet.append(tuple(row) + (PENDING,))
+        for cell in sheet[sheet.max_row]:
+            if isinstance(cell.value, str):
+                cell.data_type = 's'
     for index, (field, (_, width)) in enumerate(FIELDS.items(), 1):
         column = sheet.column_dimensions[get_column_letter(index)]
         column.width = width
         column.number_format = {'compra': '0.00', 'venda': '0.00', 'quantidade': '0'}.get(field, '@')
-        for row in range(2, 102):
+        for row in range(2, last_row + 1):
             cell = sheet.cell(row, index)
             cell.number_format = column.number_format
     status_column = len(FIELDS) + 1
     sheet.column_dimensions[get_column_letter(status_column)].width = 28
-    add_status_validation(sheet, status_column, 101)
-    table = Table(displayName='CadastroProdutos', ref='A1:{}101'.format(get_column_letter(status_column)))
+    add_status_validation(sheet, status_column, last_row)
+    table = Table(displayName='CadastroProdutos',
+                  ref='A1:{}{}'.format(get_column_letter(status_column), last_row))
     table.tableStyleInfo = TableStyleInfo(name='TableStyleMedium2', showRowStripes=True)
     sheet.add_table(table)
+    if validate:
+        scan_batch(book)
+    ncm = book.create_sheet('Referência NCM')
+    ncm.append(('Referência de NCM',))
+    entries, note = reference if reference is not None else ncm_reference()
+    ncm.append((note,))
+    ncm.append(('Consultar fonte oficial',))
+    ncm['A3'].hyperlink = NCM_HELP
+    ncm['A3'].style = 'Hyperlink'
+    ncm.append(('NCM', 'Descrição para consulta'))
+    for code, description in entries:
+        ncm.append((code, description))
+        ncm.cell(ncm.max_row, 1).number_format = '@'
+        ncm.cell(ncm.max_row, 2).data_type = 's'
+    ncm.column_dimensions['A'].width = 27
+    ncm.column_dimensions['B'].width = 98
+    ncm.merge_cells('A1:B1')
+    ncm.merge_cells('A2:B2')
+    ncm.freeze_panes = 'B5'
+    lookup = Table(displayName='ReferenciaNCM', ref='A4:B{}'.format(ncm.max_row))
+    lookup.tableStyleInfo = TableStyleInfo(name='TableStyleMedium2', showRowStripes=True)
+    ncm.add_table(lookup)
     with path.open('xb') as output:
-        book.save(output)
+        try:
+            book.save(output)
+        except Exception:
+            output.close()
+            path.unlink()
+            raise
+
+
+def editor_rows(path):
+    if EXCEL_ERROR is not None:
+        raise RuntimeError('Dependência Excel indisponível: ' + EXCEL_ERROR)
+    with path.open('rb') as source:
+        book = load_workbook(source, read_only=True, keep_links=False)
+        try:
+            if 'Produtos' not in book.sheetnames:
+                raise ValueError('Use a aba Produtos do modelo.')
+            rows = book['Produtos'].iter_rows()
+            header = tuple(cell.value for cell in next(rows, ()))
+            if header[:len(FIELDS)] not in (HEADERS, LEGACY_HEADERS):
+                raise ValueError('Os cabeçalhos devem corresponder ao modelo, na mesma ordem.')
+            if header.count(STATUS_HEADER) > 1:
+                raise ValueError('Mantenha somente uma coluna "{}".'.format(STATUS_HEADER))
+            status = header.index(STATUS_HEADER) if STATUS_HEADER in header else None
+            if prior_logs(path):
+                raise ValueError('Há relatórios deste arquivo. Abra pelo botão Abrir Excel.')
+            try:
+                batch, _ = scan_batch(book)
+            except ValueError:
+                batch = None
+            if batch is not None and batch_log(batch).is_file():
+                raise ValueError('Já existe histórico deste lote. Abra pelo botão Abrir Excel.')
+            result = []
+            for line, cells in enumerate(rows, 2):
+                values = tuple('' if cell.value is None else str(cell.value)
+                               for cell in cells[:len(FIELDS)])
+                if not any(values):
+                    continue
+                if status is not None and cells[status].value not in (None, '', PENDING):
+                    raise ValueError('Linha {} já registrada ou a conferir. Abra pelo botão Abrir Excel.'.format(line))
+                if any(cell.data_type in ('f', 'e') for cell in cells[:len(FIELDS)]):
+                    raise ValueError('Linha {}: substitua fórmulas e erros por valores.'.format(line))
+                result.append(values)
+            return result
+        finally:
+            book.close()
 
 
 def price(value, field):
@@ -1298,6 +1433,361 @@ class Panel(tk.Frame):
 
 
 
+class ProductEditor:
+    def __init__(self, window):
+        self.window = window
+        self.dialog = tk.Toplevel(window.root)
+        self.dialog.title('Editor de produtos')
+        self.dialog.configure(bg=C['bg'])
+        self.dialog.transient(window.root)
+        self.dialog.grab_set()
+        self.dialog.geometry('{}x{}'.format(window.root.winfo_width(), window.root.winfo_height()))
+        self.dialog.minsize(700, 455)
+        self.dialog.protocol('WM_DELETE_WINDOW', self.close)
+        self.reference = window.reference
+        self.entry = None
+        self.column = 0
+        self.dirty = False
+
+        content = tk.Frame(self.dialog, bg=C['bg'])
+        content.pack(fill='both', expand=True, padx=16, pady=12)
+        window.label(content, 'Editor de produtos', 19, True, bg=C['bg']).pack(anchor='w')
+        window.label(content, 'Duplo clique ou F2 para editar. Cole várias células com Ctrl+V.',
+                     bg=C['bg'], color=C['muted']).pack(anchor='w', pady=(2, 10))
+        actions = tk.Frame(content, bg=C['bg'])
+        actions.pack(fill='x', pady=(0, 8))
+        for label, action in (('Abrir rascunho', self.open_draft), ('Adicionar linha', self.add_row),
+                              ('Remover linha', self.remove_row)):
+            window.button(actions, label, action, background=C['bg']).pack(side='left', padx=(0, 6))
+        window.button(actions, 'Consultar NCM', self.show_ncm, background=C['bg']).pack(side='right')
+
+        frame = tk.Frame(content, bg=C['surface'])
+        frame.pack(fill='both', expand=True)
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(0, weight=1)
+        self.grid = ttk.Treeview(frame, columns=('linha',) + tuple(FIELDS), show='headings', height=7,
+                                 selectmode='browse', style='Mobility.Treeview')
+        self.grid.heading('linha', text='#')
+        self.grid.column('linha', width=44, stretch=False, anchor='center')
+        for field, (label, width) in FIELDS.items():
+            self.grid.heading(field, text=label, anchor='w')
+            self.grid.column(field, width=max(85, width * 6), stretch=False)
+        self.grid.grid(row=0, column=0, sticky='nsew')
+        vertical = ttk.Scrollbar(frame, orient='vertical', command=self.scroll_y)
+        horizontal = ttk.Scrollbar(frame, orient='horizontal', command=self.scroll_x)
+        vertical.grid(row=0, column=1, sticky='ns')
+        horizontal.grid(row=1, column=0, sticky='ew')
+        self.grid.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+        self.grid.tag_configure('alternate', background=C['nav'])
+        self.grid.bind('<Button-1>', self.pick)
+        self.grid.bind('<Double-1>', self.open_cell)
+        self.grid.bind('<F2>', self.open_cell)
+        self.grid.bind('<Return>', self.open_cell)
+        self.grid.bind('<Control-v>', self.paste)
+        self.grid.bind('<Control-V>', self.paste)
+        self.grid.bind('<MouseWheel>', lambda event: self.finish_cell())
+
+        footer = tk.Frame(content, bg=C['bg'])
+        footer.pack(fill='x', pady=(8, 0))
+        self.status = tk.StringVar(self.dialog, 'Cada linha representa um produto.')
+        window.label(content, variable=self.status, bg=C['bg'], color=C['muted'],
+                     wraplength=670, justify='left').pack(anchor='w', pady=(5, 0))
+        window.button(footer, 'Salvar rascunho', lambda: self.save(False),
+                      background=C['bg']).pack(side='left')
+        window.button(footer, 'Salvar e conferir lote', lambda: self.save(True),
+                      True, background=C['bg']).pack(side='right')
+        for _ in range(8):
+            self.append_row()
+        self.focus_row(self.grid.get_children()[0])
+
+    def append_row(self, values=None):
+        index = len(self.grid.get_children())
+        values = ('',) * len(FIELDS) if values is None else tuple(values)
+        return self.grid.insert('', 'end', values=(index + 2,) + values,
+                                tags=('alternate',) if index % 2 else ())
+
+    def focus_row(self, row):
+        self.grid.selection_set(row)
+        self.grid.focus(row)
+        self.grid.see(row)
+        self.grid.focus_set()
+
+    def add_row(self):
+        self.finish_cell()
+        self.focus_row(self.append_row())
+        self.column = 0
+
+    def remove_row(self):
+        self.finish_cell()
+        row = self.grid.focus()
+        if not row:
+            return
+        values = [self.grid.set(row, field) for field in FIELDS]
+        removed = self.grid.index(row)
+        self.grid.delete(row)
+        self.dirty |= any(values)
+        remaining = self.grid.get_children()
+        if not remaining:
+            remaining = (self.append_row(),)
+        for index, iid in enumerate(remaining):
+            self.grid.set(iid, 'linha', index + 2)
+            self.grid.item(iid, tags=('alternate',) if index % 2 else ())
+        self.focus_row(remaining[min(removed, len(remaining) - 1)])
+
+    def pick(self, event):
+        self.finish_cell()
+        column = self.grid.identify_column(event.x)
+        if column and column != '#1':
+            self.column = int(column[1:]) - 2
+
+    def scroll_y(self, *args):
+        self.finish_cell()
+        self.grid.yview(*args)
+
+    def scroll_x(self, *args):
+        self.finish_cell()
+        self.grid.xview(*args)
+
+    def open_cell(self, event=None):
+        self.finish_cell()
+        row = self.grid.focus()
+        if not row:
+            return 'break'
+        field = tuple(FIELDS)[self.column]
+        self.grid.see(row)
+        self.grid.update_idletasks()
+        box = self.grid.bbox(row, field)
+        if box and (box[0] < 0 or box[0] + box[2] > self.grid.winfo_width()):
+            columns = self.grid['columns']
+            total = sum(self.grid.column(key, 'width') for key in columns)
+            offset = sum(self.grid.column(key, 'width') for key in columns[:self.column + 1])
+            self.grid.xview_moveto(offset / total)
+            self.grid.update_idletasks()
+            box = self.grid.bbox(row, field)
+        if not box or box[0] >= self.grid.winfo_width():
+            return 'break'
+        x, y, width, height = box
+        entry = ttk.Entry(self.grid, font=(self.window.body_font, 10))
+        self.entry = entry, row, field
+        entry.insert(0, self.grid.set(row, field))
+        entry.select_range(0, 'end')
+        entry.place(x=max(0, x), y=y, width=min(width, self.grid.winfo_width() - max(0, x)), height=height)
+        entry.bind('<FocusOut>', lambda event: self.finish_cell())
+        entry.bind('<Escape>', lambda event: self.finish_cell(False))
+        entry.bind('<Return>', lambda event: self.move_cell(True))
+        entry.bind('<Tab>', lambda event: self.move_cell(False))
+        entry.bind('<Control-v>', self.paste)
+        entry.bind('<Control-V>', self.paste)
+        entry.focus_set()
+        return 'break'
+
+    def finish_cell(self, save=True):
+        if self.entry is not None:
+            entry, row, field = self.entry
+            self.entry = None
+            if save:
+                value = entry.get()
+                self.dirty |= value != self.grid.set(row, field)
+                self.grid.set(row, field, value)
+            entry.destroy()
+
+    def move_cell(self, down):
+        self.finish_cell()
+        row = self.grid.focus()
+        if not down:
+            self.column = (self.column + 1) % len(FIELDS)
+        if down or self.column == 0:
+            row = self.grid.next(row) or self.append_row()
+        self.focus_row(row)
+        return self.open_cell()
+
+    def paste(self, event):
+        try:
+            text = self.dialog.clipboard_get()
+        except tk.TclError:
+            return 'break'
+        if self.entry is not None and '\t' not in text and '\n' not in text and '\r' not in text:
+            return None
+        try:
+            rows = list(csv.reader(io.StringIO(text, newline=''), delimiter='\t', strict=True))
+        except csv.Error:
+            self.status.set('A área copiada contém células que não puderam ser lidas.')
+            return 'break'
+        fields = tuple(FIELDS)[self.column:]
+        if any(len(values) > len(fields) for values in rows):
+            self.status.set('A área copiada ultrapassa a última coluna.')
+            return 'break'
+        self.finish_cell()
+        row = self.grid.focus() or self.append_row()
+        for values in rows:
+            row = row or self.append_row()
+            for field, value in zip(fields, values):
+                self.grid.set(row, field, value)
+            row = self.grid.next(row)
+        self.dirty |= bool(rows)
+        self.status.set('{} linha(s) colada(s).'.format(len(rows)))
+        return 'break'
+
+    def open_draft(self):
+        self.finish_cell()
+        if not self.can_discard():
+            return
+        name = filedialog.askopenfilename(parent=self.dialog, filetypes=[('Excel', '*.xlsx')])
+        if not name:
+            return
+        try:
+            rows = editor_rows(Path(name))
+        except Exception as error:
+            self.status.set(str(error))
+            return
+        self.grid.delete(*self.grid.get_children())
+        for values in rows:
+            self.append_row(values)
+        self.append_row()
+        self.focus_row(self.grid.get_children()[0])
+        self.column = 0
+        self.dirty = False
+        self.status.set('Rascunho aberto. Salve uma nova cópia para preservar o original.')
+
+    def save(self, import_now):
+        self.finish_cell()
+        rows = [tuple(self.grid.set(row, field) for field in FIELDS)
+                for row in self.grid.get_children()]
+        while rows and not any(value.strip() for value in rows[-1]):
+            rows.pop()
+        name = filedialog.asksaveasfilename(parent=self.dialog, defaultextension='.xlsx',
+                                           initialfile='produtos.xlsx', filetypes=[('Excel', '*.xlsx')])
+        if not name:
+            return
+        path = Path(name)
+        try:
+            if path.suffix.lower() != '.xlsx':
+                raise ValueError('Digite um nome com extensão .xlsx.')
+            template(path, rows, self.reference, validate=import_now)
+        except FileExistsError:
+            self.status.set('Escolha outro nome para preservar o arquivo existente.')
+            return
+        except Exception as error:
+            messagebox.showerror('Confira a planilha', str(error), parent=self.dialog)
+            return
+        self.dirty = False
+        self.status.set('Rascunho salvo em {}.'.format(path.name))
+        if import_now:
+            self.dialog.destroy()
+            self.window.load(path)
+
+    def can_discard(self):
+        return not self.dirty or messagebox.askyesno('Alterações no editor',
+                                                     'Descartar as alterações ainda não salvas?',
+                                                     default='no', parent=self.dialog)
+
+    def close(self):
+        self.finish_cell()
+        if self.can_discard():
+            self.dialog.destroy()
+
+    def show_ncm(self):
+        self.finish_cell()
+        target = self.grid.focus()
+        dialog = tk.Toplevel(self.dialog)
+        dialog.title('Referência de NCM')
+        dialog.geometry('720x410')
+        dialog.minsize(520, 300)
+        dialog.transient(self.dialog)
+        dialog.grab_set()
+        content = tk.Frame(dialog, bg=C['bg'])
+        content.pack(fill='both', expand=True, padx=14, pady=12)
+        query = tk.StringVar(dialog)
+        note = tk.StringVar(dialog)
+        bar = tk.Frame(content, bg=C['bg'])
+        bar.pack(fill='x', pady=(0, 6))
+        self.window.label(bar, 'Buscar', bg=C['bg']).pack(side='left', padx=(0, 8))
+        search = ttk.Entry(bar, textvariable=query)
+        search.pack(side='left', fill='x', expand=True)
+        self.window.label(content, variable=note, bg=C['bg'], color=C['muted']).pack(anchor='w')
+        list_frame = tk.Frame(content)
+        list_frame.pack(fill='both', expand=True, pady=6)
+        results = ttk.Treeview(list_frame, columns=('ncm', 'descricao'), show='headings',
+                               selectmode='browse', style='Mobility.Treeview')
+        results.heading('ncm', text='NCM')
+        results.column('ncm', width=90, stretch=False)
+        results.heading('descricao', text='Descrição', anchor='w')
+        results.column('descricao', width=580)
+        scroller = ttk.Scrollbar(list_frame, command=results.yview)
+        results.configure(yscrollcommand=scroller.set)
+        scroller.pack(side='right', fill='y')
+        results.pack(fill='both', expand=True)
+        detail = tk.StringVar(dialog)
+        self.window.label(content, variable=detail, bg=C['bg'], wraplength=665,
+                          justify='left').pack(anchor='w')
+        results.bind('<<TreeviewSelect>>',
+                     lambda event: detail.set(results.set(results.focus(), 'descricao'))
+                     if results.focus() else detail.set(''))
+
+        def refresh(*args):
+            term = search_key(query.get().strip())
+            digits = term.replace('.', '')
+            hits = [(code, desc) for code, desc in self.reference[0]
+                    if (digits.isdigit() and digits in code) or term in search_key(desc)]
+            for item in results.get_children():
+                results.delete(item)
+            detail.set('')
+            for code, desc in hits[:200]:
+                results.insert('', 'end', iid=code, values=(code, desc))
+            note.set('{} · {} código(s){}'.format(self.reference[1], len(hits),
+                                                 ' · refine para ver os demais' if len(hits) > 200 else ''))
+
+        def close():
+            dialog.destroy()
+            self.dialog.grab_set()
+
+        def insert(event=None):
+            selection = results.selection()
+            if selection:
+                row = target or self.append_row()
+                code = selection[0]
+                self.dirty |= self.grid.set(row, 'ncm') != code
+                self.grid.set(row, 'ncm', code)
+                close()
+                self.column = tuple(FIELDS).index('ncm')
+                self.focus_row(row)
+
+        def load_reference():
+            name = filedialog.askopenfilename(parent=dialog, filetypes=[('JSON', '*.json')])
+            if not name:
+                return
+            try:
+                cache = ncm_cache()
+                os.makedirs(str(cache.parent), exist_ok=True)
+                with tempfile.NamedTemporaryFile(mode='wb', dir=str(cache.parent), delete=False) as pending:
+                    temporary = Path(pending.name)
+                try:
+                    temporary.write_bytes(Path(name).read_bytes())
+                    reference = read_ncm_reference(temporary, cache.name)
+                    os.replace(str(temporary), str(cache))
+                finally:
+                    if temporary.is_file():
+                        temporary.unlink()
+            except Exception as error:
+                messagebox.showerror('Referência NCM', str(error), parent=dialog)
+                return
+            self.reference = reference
+            self.window.reference = self.reference
+            refresh()
+
+        actions = tk.Frame(content, bg=C['bg'])
+        actions.pack(fill='x', pady=(8, 0))
+        self.window.button(actions, 'Importar JSON oficial', load_reference, background=C['bg']).pack(side='left')
+        self.window.button(actions, 'Baixar do Classif', lambda: webbrowser.open(NCM_SOURCE),
+                           background=C['bg']).pack(side='left', padx=6)
+        self.window.button(actions, 'Usar NCM nesta linha', insert, True, background=C['bg']).pack(side='right')
+        results.bind('<Double-1>', insert)
+        dialog.protocol('WM_DELETE_WINDOW', close)
+        query.trace('w', refresh)
+        refresh()
+        search.focus_set()
+
+
 def save_error(text):
     for folder in (Path(__file__).parent, Path(tempfile.gettempdir())):
         try:
@@ -1313,7 +1803,7 @@ def save_error(text):
 class CadastroWindow:
     def __init__(self, root, private_fonts=0):
         self.root = root
-        root.title('SilviaStore | Cadastro de produtos 4.5.0')
+        root.title('SilviaStore | Cadastro de produtos 4.6.0')
         root.configure(bg=C['bg'])
         width = min(1240, root.winfo_screenwidth()-50)
         height = min(680, root.winfo_screenheight()-100)
@@ -1332,9 +1822,13 @@ class CadastroWindow:
         self.heading_font = installed.get('inter tight', self.body_font)
         self.excel = None; self.batch = []; self.states = {}; self.active_line = None
         self.profile = None; self.log_path = None
+        try:
+            self.reference = ncm_reference()
+        except (OSError, ValueError):
+            self.reference = NCM_STARTER, 'Seleção inicial · reimporte o JSON oficial para atualizar'
+        self.live_results = tk.StringVar(root)
         self.status = tk.StringVar(root, 'Abra um Excel para começar.')
         self.profile_var = tk.StringVar(root, 'Integrado · novos habilitados')
-        self.progress = tk.StringVar(root, '0 de 0 gravados')
         self.row_details = {}
         self.items_by_line = {}
         self.setup_style()
@@ -1413,6 +1907,7 @@ class CadastroWindow:
         self.open_excel = self.button(file_actions, 'Abrir Excel', self.load, True)
         self.open_excel.pack(side='left', padx=(0, 8))
         self.button(file_actions, 'Baixar modelo', self.create).pack(side='left')
+        self.button(file_actions, 'Novo no editor', self.open_editor).pack(side='left', padx=(8, 0))
         advanced = ttk.Frame(sheet)
         advanced.pack(fill='x', pady=12)
         self.advanced = tk.Frame(sheet, bg=C['bg'])
@@ -1449,7 +1944,10 @@ class CadastroWindow:
         self.live_stage = tk.StringVar(root)
         self.label(live, variable=self.current_item, size=16, bold=True).pack(anchor='w', padx=16, pady=(12, 4))
         self.label(live, variable=self.live_stage, color=C['muted']).pack(anchor='w', padx=16)
-        self.label(live, variable=self.progress, color=C['muted']).pack(anchor='w', padx=16, pady=(8, 2))
+        progress_header = tk.Frame(live, bg=C['surface'])
+        progress_header.pack(fill='x', padx=16, pady=(8, 2))
+        self.label(progress_header, variable=self.live_results, color=C['muted']).pack(side='left')
+        self.button(progress_header, 'Ver resultados', self.view_results).pack(side='right')
         self.bar = ttk.Progressbar(live, style='Mobility.Horizontal.TProgressbar', maximum=100)
         self.bar.pack(fill='x', padx=16, pady=(0, 12))
 
@@ -1487,7 +1985,8 @@ class CadastroWindow:
             self.label(card, title, 9, color=C[ink], bg=C[fill]).pack(anchor='w', padx=12, pady=(0, 6))
         result_actions = tk.Frame(result, bg=C['bg'])
         result_actions.pack(fill='x', side='bottom', pady=(8, 0))
-        self.button(result_actions, 'Outra planilha', self.new_sheet, background=C['bg']).pack(side='left')
+        self.result_back = self.button(result_actions, 'Outra planilha', self.result_return, background=C['bg'])
+        self.result_back.pack(side='left')
         self.open_report = self.button(result_actions, 'Abrir relatório', self.show_report,
                                        background=C['bg'])
         self.open_report.pack(side='left', padx=8)
@@ -1536,6 +2035,20 @@ class CadastroWindow:
         self.show_page('Planilha', self.open_excel)
         self.feedback('Abra uma planilha para começar.')
 
+    def open_editor(self):
+        if not self.running:
+            ProductEditor(self)
+
+    def view_results(self):
+        self.result_back.configure(text='Voltar ao cadastro' if self.running else 'Outra planilha')
+        self.show_page('Resultado', self.table)
+
+    def result_return(self):
+        if self.running:
+            self.show_page('Cadastro', self.review_approve if self.reviewing else self.stop)
+        else:
+            self.new_sheet()
+
     def make_table(self, parent, result):
         frame = self.card(parent)
         frame.pack(fill='both', expand=True)
@@ -1543,18 +2056,18 @@ class CadastroWindow:
         inset.pack(fill='both', expand=True, padx=10, pady=10)
         inset.columnconfigure(0, weight=1)
         inset.rowconfigure(0, weight=1)
-        fields = (('etapa', 'linha', 'codigo_barras', 'descricao') if result else
+        fields = (('etapa', 'linha', 'codigo_barras', 'descricao', 'motivo') if result else
                   ('linha', 'confirmado') + tuple(FIELDS))
         table = ttk.Treeview(inset, columns=fields, show='headings', height=5,
                              selectmode='browse', style='Mobility.Treeview')
         labels = {'etapa': ('Status', 170), 'linha': ('Linha', 50),
-                  'confirmado': ('Confirmado?', 105)}
+                  'confirmado': ('Confirmado?', 105), 'motivo': ('Resultado / motivo', 260)}
         labels.update({key: (label.replace(' *', ''), max(100, min(245, width * 6)))
                        for key, (label, width) in FIELDS.items()})
         for key in fields:
             title, width = labels[key]
             table.heading(key, text=title)
-            table.column(key, width=width, minwidth=45, stretch=(key == 'descricao'))
+            table.column(key, width=width, minwidth=45, stretch=(key == 'motivo'))
         vertical = ttk.Scrollbar(inset, orient='vertical', command=table.yview)
         horizontal = ttk.Scrollbar(inset, orient='horizontal', command=table.xview)
         table.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
@@ -1685,7 +2198,8 @@ class CadastroWindow:
         pending = states.count('pending') + states.count('cancelled')
         failed = states.count('failure')
         uncertain = states.count('uncertain')
-        self.progress.set('{} de {} gravados'.format(saved, total))
+        self.live_results.set('{} de {} gravados  ·  {} falha(s)  ·  {} a conferir'.format(
+            saved, total, failed, uncertain))
         self.update_progress(100.0 * saved / total if total else 0)
         for metric, value in zip(self.metrics, (saved, pending, failed, uncertain)):
             metric.set(str(value))
@@ -1695,11 +2209,14 @@ class CadastroWindow:
         if self.table.exists(iid):
             self.states[line] = state
             self.table.set(iid, 'etapa', label)
+            self.table.set(iid, 'motivo', message or label)
             self.table.item(iid, tags=(state,))
             if state in ('success', 'uncertain'):
                 self.check_table.set(iid, 'confirmado', CONFIRMED if state == 'success' else CHECK_SAVE)
                 self.check_table.item(iid, tags=(state,))
             self.row_details[line] = 'Linha {} · {}'.format(line, message or label)
+            if iid in self.table.selection():
+                self.show_row_detail()
             self.counts()
 
     def restore_history(self):
@@ -1736,11 +2253,12 @@ class CadastroWindow:
     def create(self):
         path=filedialog.asksaveasfilename(parent=self.root,defaultextension='.xlsx',initialfile='produtos.xlsx',filetypes=[('Excel','*.xlsx')])
         if path:
-            try: template(Path(path)); self.feedback('Modelo criado: '+Path(path).name,'success')
+            try: template(Path(path), reference=self.reference); self.feedback('Modelo criado: '+Path(path).name,'success')
             except Exception as e: self.feedback(str(e),'failure')
 
-    def load(self):
-        path = filedialog.askopenfilename(parent=self.root, filetypes=[('Excel', '*.xlsx')])
+    def load(self, path=None):
+        if path is None:
+            path = filedialog.askopenfilename(parent=self.root, filetypes=[('Excel', '*.xlsx')])
         if not path:
             return
         try:
@@ -1763,7 +2281,7 @@ class CadastroWindow:
             self.check_table.insert('', 'end', iid=str(line),
                                     values=(line, batch.marks[line] or PENDING) + tuple(item.values()))
             self.table.insert('', 'end', iid=str(line),
-                              values=('Pendente', line, item['codigo_barras'], item['descricao']))
+                              values=('Pendente', line, item['codigo_barras'], item['descricao'], 'Aguardando cadastro'))
             self.states[line] = 'pending'
         self.counts()
         info = '{}  ·  {} produto(s)'.format(self.excel.name, len(batch))
@@ -1867,6 +2385,7 @@ class CadastroWindow:
         for control in self.mode_buttons:
             control.state(['disabled'])
         self.stop.configure(state='normal')
+        self.resume_button.configure(state='disabled')
         self.current_item.set('Aguardando primeiro produto')
         self.live_stage.set('Preparando a planilha.' if pending else 'Atualizando as marcações.')
         self.show_page('Cadastro', self.stop)
@@ -1912,6 +2431,8 @@ class CadastroWindow:
                     line, stage = payload
                     if not self.stop_event.is_set():
                         self.live_stage.set(stage)
+                        if self.active_line == line and self.states[line] == 'active':
+                            self.table.set(str(line), 'motivo', stage)
                 elif kind == 'notify':
                     self.update_line(*payload)
                 elif kind == 'review':
@@ -1926,7 +2447,8 @@ class CadastroWindow:
                     self.review_box.configure(state='disabled')
                     self.review_panel.pack(fill='both', expand=True, pady=(SPACE_MD, 0))
                     self.root.lift()
-                    self.review_approve.focus_set()
+                    if self.current_page == 'Cadastro':
+                        self.review_approve.focus_set()
                     self.feedback('Confira os valores. Confirme e avance por este programa.', 'warning')
                 elif kind in ('error', 'done', 'stopped'):
                     self.finish(kind, payload)
@@ -1990,7 +2512,7 @@ class CadastroWindow:
             self.start.configure(state='disabled')
             self.resume_button.configure(state='disabled')
             self.feedback(str(error), 'failure')
-        self.show_page('Resultado', self.table)
+        self.view_results()
 
     def request_stop(self):
         if not self.running or self.stop_event.is_set():
