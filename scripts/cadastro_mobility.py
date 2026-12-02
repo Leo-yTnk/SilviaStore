@@ -1,4 +1,4 @@
-# Versão 4.6.2
+# Versão 4.7.0
 """SilviaStore - Cadastro no Mobility, adaptado para Python 3.4.4 (32 bits).
 Dependencias: openpyxl 2.5.14, jdcal 1.4.1, et_xmlfile 1.0.1,
 pywinauto 0.6.8, six 1.12.0, comtypes 1.1.7 e pywin32 221 (32 bits).
@@ -9,6 +9,7 @@ Calibre o perfil local antes de iniciar. Teste em ambiente seguro.
 
 import argparse
 import csv
+import ctypes
 import hashlib
 import io
 import json
@@ -22,7 +23,9 @@ import tempfile
 import time
 import unicodedata
 import webbrowser
+from bisect import bisect_right
 from contextlib import contextmanager
+from ctypes import wintypes
 from decimal import Decimal
 from pathlib import Path
 from collections import OrderedDict
@@ -1872,10 +1875,636 @@ def save_error(text):
     return 'CMD'
 
 
+# Stocks measured in the supplied ZebraDesigner models (millimetres).
+# Name, width, height, columns, horizontal gap, content layout.
+LABEL_MODELS = (
+    ('Código de barras', 33, 21, 3, 3, 'barcode'),
+    ('Etiqueta de preço', 32, 21, 3, 3, 'price'),
+    ('Toys Landy', 50, 75, 2, 0, 'toys'),
+)
+LABEL_DOTS_MM = 8
+CODE128_PATTERNS = (
+    '212222 222122 222221 121223 121322 131222 122213 122312 132212 221213 '
+    '221312 231212 112232 122132 122231 113222 123122 123221 223211 221132 '
+    '221231 213212 223112 312131 311222 321122 321221 312212 322112 322211 '
+    '212123 212321 232121 111323 131123 131321 112313 132113 132311 211313 '
+    '231113 231311 112133 112331 132131 113123 113321 133121 313121 211331 '
+    '231131 213113 213311 213131 311123 311321 331121 312113 312311 332111 '
+    '314111 221411 431111 111224 111422 121124 121421 141122 141221 112214 '
+    '112412 122114 122411 142112 142211 241211 221114 413111 241112 134111 '
+    '111242 121142 121241 114212 124112 124211 411212 421112 421211 212141 '
+    '214121 412121 111143 111341 131141 114113 114311 411113 411311 113141 '
+    '114131 311141 411131 211412 211214 211232 2331112'
+).split()
+
+
+def code128_numeric(code):
+    if re.fullmatch(r'[0-9]+', code) is None:
+        raise ValueError('O código de barras deve conter apenas dígitos.')
+    if len(code) % 2:
+        values = [104, ord(code[0]) - 32]
+        if len(code) > 1:
+            values.append(99)  # Switch from B to numeric pairs (C).
+        code = code[1:]
+    else:
+        values = [105]
+    values.extend(int(code[index:index + 2]) for index in range(0, len(code), 2))
+    checksum = (values[0] + sum(index * value for index, value in enumerate(values[1:], 1))) % 103
+    return [CODE128_PATTERNS[value] for value in values + [checksum, 106]]
+
+
+def label_price(value):
+    whole, cents = value.split(',')
+    return 'R$ {:,}'.format(int(whole)).replace(',', '.') + ',' + cents
+
+
+def label_paper(model):
+    _, width, height, columns, gap, _ = model
+    return width * columns + gap * (columns - 1), height
+
+
+class LabelQueue:
+    def __init__(self, entries, columns, by_product):
+        self.entries = entries  # (worksheet line, product, copies)
+        self.columns = columns
+        self.by_product = by_product
+        self.ends = []
+        self.total = sum(entry[2] for entry in entries)
+        end = 0
+        for _, _, copies in entries:
+            end += (copies + columns - 1) // columns if by_product else copies
+            self.ends.append(end)
+        self.pages = end if by_product else (end + columns - 1) // columns
+
+    def page(self, index):
+        if self.by_product:
+            item_index = bisect_right(self.ends, index)
+            start = self.ends[item_index - 1] if item_index else 0
+            entry = self.entries[item_index]
+            return [entry] * min(self.columns, entry[2] - (index - start) * self.columns)
+        return [self.entries[bisect_right(self.ends, slot)]
+                for slot in range(index * self.columns, min((index + 1) * self.columns, self.total))]
+
+
+class LabelGDI:
+    def __init__(self):
+        self.api = ctypes.WinDLL('gdi32', use_last_error=True)
+        handle, number, string = wintypes.HANDLE, ctypes.c_int, wintypes.LPCWSTR
+        pointer = ctypes.c_void_p
+
+        def bind(name, result, *args):
+            function = getattr(self.api, name)
+            function.restype, function.argtypes = result, args
+            setattr(self, name, function)
+
+        class DocInfo(ctypes.Structure):
+            _fields_ = [('size', number), ('name', string), ('output', string),
+                        ('datatype', string), ('flags', wintypes.DWORD)]
+
+        self.DocInfo = DocInfo
+        bind('CreateCompatibleDC', handle, handle)
+        bind('CreateDCW', handle, string, string, string, pointer)
+        bind('CreateDIBSection', handle, handle, pointer, number, ctypes.POINTER(pointer), handle, wintypes.DWORD)
+        bind('CreateFontW', handle, *([number] * 13 + [string]))
+        bind('SelectObject', handle, handle, handle)
+        bind('DeleteObject', wintypes.BOOL, handle)
+        bind('DeleteDC', wintypes.BOOL, handle)
+        bind('SetBkMode', number, handle, number)
+        bind('GetTextExtentPoint32W', wintypes.BOOL, handle, string, number, ctypes.POINTER(wintypes.SIZE))
+        bind('ExtTextOutW', wintypes.BOOL, handle, number, number, wintypes.UINT,
+             ctypes.POINTER(wintypes.RECT), string, wintypes.UINT, pointer)
+        bind('PatBlt', wintypes.BOOL, handle, number, number, number, number, wintypes.DWORD)
+        bind('GetDeviceCaps', number, handle, number)
+        bind('SetStretchBltMode', number, handle, number)
+        bind('StretchDIBits', number, handle, *([number] * 8 + [pointer, pointer, number, wintypes.DWORD]))
+        bind('StartDocW', number, handle, ctypes.POINTER(DocInfo))
+        for name in ('StartPage', 'EndPage', 'EndDoc', 'AbortDoc'):
+            bind(name, number, handle)
+        bind('GdiFlush', wintypes.BOOL)
+
+    @staticmethod
+    def check(result):
+        if not result or result < 0 or result == ctypes.c_void_p(-1).value:
+            raise OSError('O Windows retornou um erro ao preparar ou enviar a etiqueta.')
+        return result
+
+
+class LabelSurface:
+    def __init__(self, gdi, width, height):
+        self.gdi = gdi
+        self.width, self.height = width, height
+        self.stride = (width * 3 + 3) & ~3
+        self.info = struct.pack('<IiiHHIIiiII', 40, width, -height, 1, 24, 0, 0, 0, 0, 0, 0)
+        self.bits = ctypes.c_void_p()
+        self.dc = None
+        self.bitmap = None
+        self.original_bitmap = None
+        self.fonts = {}
+        self.original_font = None
+
+    def __enter__(self):
+        gdi = self.gdi
+        self.dc = gdi.check(gdi.CreateCompatibleDC(None))
+        try:
+            self.bitmap = gdi.check(gdi.CreateDIBSection(self.dc, self.info, 0,
+                                                        ctypes.byref(self.bits), None, 0))
+            self.original_bitmap = gdi.check(gdi.SelectObject(self.dc, self.bitmap))
+            gdi.check(gdi.SetBkMode(self.dc, 1))  # Transparent text backgrounds.
+            self.clear()
+        except Exception:
+            self.__exit__(None, None, None)
+            raise
+        return self
+
+    def __exit__(self, exc_type, value, trace):
+        gdi = self.gdi
+        if self.original_font:
+            gdi.SelectObject(self.dc, self.original_font)
+        for handle in self.fonts.values():
+            gdi.DeleteObject(handle)
+        if self.original_bitmap:
+            gdi.SelectObject(self.dc, self.original_bitmap)
+        if self.bitmap:
+            gdi.DeleteObject(self.bitmap)
+        gdi.DeleteDC(self.dc)
+
+    def clear(self):
+        self.gdi.check(self.gdi.PatBlt(self.dc, 0, 0, self.width, self.height, 0x00FF0062))
+
+    def use_font(self, pixels, bold):
+        key = (pixels, bold)
+        if key not in self.fonts:
+            # Arial and monochrome rendering keep fine strokes crisp on the thermal printer.
+            self.fonts[key] = self.gdi.check(self.gdi.CreateFontW(
+                -pixels, 0, 0, 0, 700 if bold else 400, 0, 0, 0, 1, 0, 0, 3, 0, 'Arial'))
+        previous = self.gdi.check(self.gdi.SelectObject(self.dc, self.fonts[key]))
+        if self.original_font is None:
+            self.original_font = previous
+
+    def measure(self, text):
+        size = wintypes.SIZE()
+        length = len(text.encode('utf-16-le')) // 2
+        self.gdi.check(self.gdi.GetTextExtentPoint32W(self.dc, text, length, ctypes.byref(size)))
+        return size.cx, size.cy
+
+    def word_lines(self, text, width):
+        lines, line = [], ''
+        for word in text.split():
+            if self.measure(word)[0] > width:
+                return []
+            candidate = (line + ' ' + word) if line else word
+            if line and self.measure(candidate)[0] > width:
+                lines.append(line)
+                line = word
+            else:
+                line = candidate
+        return lines + [line] if line else []
+
+    def text(self, box, text, maximum, minimum, bold=False, wrap=False, paint=True):
+        x, y, width, height = box
+        for pixels in range(maximum, minimum - 1, -1):
+            self.use_font(pixels, bold)
+            lines = self.word_lines(text, width - 4) if wrap else [text]
+            step = self.measure('Ágj')[1]
+            if lines and step * len(lines) <= height and all(
+                    self.measure(line)[0] <= width - 4 for line in lines):
+                if paint:
+                    bounds = wintypes.RECT(x, y, x + width, y + height)
+                    top = y + (height - step * len(lines)) // 2
+                    for index, line in enumerate(lines):
+                        left = x + (width - self.measure(line)[0]) // 2
+                        length = len(line.encode('utf-16-le')) // 2
+                        self.gdi.check(self.gdi.ExtTextOutW(self.dc, left, top + index * step,
+                                                            4, ctypes.byref(bounds), line, length, None))
+                return
+        raise ValueError('O texto "{}" não cabe inteiro neste modelo. Selecione um modelo maior.'.format(text))
+
+    def barcode(self, box, code, paint=True):
+        x, y, width, height = box
+        patterns = code128_numeric(code)
+        modules = len(patterns) * 11 + 2  # STOP occupies 13 modules.
+        unit = min(4, width // (modules + 20))  # Leave a quiet zone of 10 modules per side.
+        if unit < 1:
+            raise ValueError('O código {} não cabe sem reduzir as barras a menos de um ponto. '
+                             'Selecione um modelo maior.'.format(code))
+        if not paint:
+            return
+        x += (width - modules * unit) // 2
+        for pattern in patterns:
+            for index, digits in enumerate(pattern):
+                run = int(digits) * unit
+                if index % 2 == 0:
+                    self.gdi.check(self.gdi.PatBlt(self.dc, x, y, run, height, 0x00000042))
+                x += run
+
+    def preview_image(self, root):
+        self.gdi.check(self.gdi.GdiFlush())
+        raw = ctypes.string_at(self.bits, self.stride * self.height)
+        # The source is monochrome RGB24, so its BGR order is immaterial.
+        pixel_rows = [raw[y * self.stride:y * self.stride + self.width * 3] for y in range(self.height)]
+        data = ('P6\n{} {}\n255\n'.format(self.width, self.height)).encode('ascii') + b''.join(pixel_rows)
+        return tk.PhotoImage(master=root, data=data, format='PPM')
+
+
+def draw_product_label(surface, model, slot, item, paint=True):
+    _, width, _, _, gap, layout = model
+    offset = slot * (width + gap)
+    code = item['codigo_barras']
+    name = item['descricao']
+    if not name.strip():
+        raise ValueError('Inclua a descrição completa do produto na planilha.')
+    amount = label_price(item['venda'])
+
+    def box(x, y, right, bottom):
+        return tuple(round(value * LABEL_DOTS_MM)
+                     for value in (offset + x, y, right - x, bottom - y))
+
+    if layout == 'toys':
+        surface.text(box(2, 3, width - 2, 10), 'Decorie Presentes', 30, 18, True, paint=paint)
+        surface.barcode(box(2, 12, width - 2, 35), code, paint)
+        surface.text(box(2, 36, width - 2, 41), code, 24, 14, paint=paint)
+        surface.text(box(2, 44, width - 2, 57), name, 32, 15, True, True, paint)
+        surface.text(box(2, 60, width - 2, 72), amount, 63, 20, True, paint=paint)
+    else:
+        surface.text(box(1, 1, width - 1, 7), name, 22, 11, True, True, paint)
+        if layout == 'barcode':
+            bars, digits, amount_area = (7.5, 12.5), (12.5, 15), (15.25, 20)
+        else:
+            bars, digits, amount_area = (13.25, 18), (18, 20.25), (7.25, 12.75)
+        surface.barcode(box(1, bars[0], width - 1, bars[1]), code, paint)
+        surface.text(box(1, digits[0], width - 1, digits[1]), code, 14, 10, paint=paint)
+        surface.text(box(1, amount_area[0], width - 1, amount_area[1]), amount, 38, 15, True, paint=paint)
+
+
+def print_label_queue(printer, model, queue):
+    gdi = LabelGDI()
+    paper_width, paper_height = label_paper(model)
+    raster_width, raster_height = paper_width * LABEL_DOTS_MM, paper_height * LABEL_DOTS_MM
+    with LabelSurface(gdi, raster_width, raster_height) as surface:
+        # Validate every product before opening a spool job.
+        for line, item, _ in queue.entries:
+            try:
+                draw_product_label(surface, model, 0, item, paint=False)
+            except ValueError as error:
+                raise ValueError('Linha {}: {}'.format(line, error))
+        dc = gdi.check(gdi.CreateDCW('WINSPOOL', printer, None, None))
+        sent = 0
+        job_open = False
+        try:
+            dpi_x, dpi_y = (gdi.check(gdi.GetDeviceCaps(dc, cap)) for cap in (88, 90))
+            sx, sy = dpi_x / 25.4, dpi_y / 25.4
+            physical_x, physical_y, offset_x, offset_y = (
+                gdi.GetDeviceCaps(dc, cap) for cap in (110, 111, 112, 113))
+            available_x, available_y = (gdi.GetDeviceCaps(dc, cap) for cap in (8, 10))
+            dimensions = (physical_x / sx, physical_y / sy)
+            if abs(dimensions[0] - paper_width) > 2 or abs(dimensions[1] - paper_height) > 1:
+                raise ValueError('Configure a mídia da impressora para {} × {} mm. '
+                                 'O driver está usando {:.1f} × {:.1f} mm.'.format(
+                                     paper_width, paper_height, *dimensions))
+            # The compact labels reserve 1 mm on each side and 0.75 mm below;
+            # Toys Landy reserves more space. Prevent clipping in the driver.
+            margin_x = 2 if model[-1] == 'toys' else 1
+            margin_bottom = 3 if model[-1] == 'toys' else 0.75
+            if (offset_x > round(margin_x * sx) or offset_y > round(sy)
+                    or offset_x + available_x < round((paper_width - margin_x) * sx)
+                    or offset_y + available_y < round((paper_height - margin_bottom) * sy)):
+                raise ValueError('A área de impressão do driver corta o modelo. Confira o '
+                                 'tamanho da mídia, a orientação e as margens da impressora.')
+            doc = gdi.DocInfo(ctypes.sizeof(gdi.DocInfo), 'SilviaStore - Etiquetas', None, None, 0)
+            gdi.check(gdi.StartDocW(dc, ctypes.byref(doc)))
+            job_open = True
+            for page_index in range(queue.pages):
+                surface.clear()
+                for slot, (_, item, _) in enumerate(queue.page(page_index)):
+                    draw_product_label(surface, model, slot, item)
+                gdi.check(gdi.GdiFlush())
+                gdi.check(gdi.StartPage(dc))
+                gdi.check(gdi.SetStretchBltMode(dc, 3))  # COLORONCOLOR
+                result = gdi.StretchDIBits(dc, -offset_x, -offset_y,
+                                           round(paper_width * sx), round(paper_height * sy),
+                                           0, 0, raster_width, raster_height, surface.bits,
+                                           surface.info, 0, 0x00CC0020)
+                gdi.check(result)
+                gdi.check(gdi.EndPage(dc))
+                sent += 1
+            gdi.check(gdi.EndDoc(dc))
+            job_open = False
+        except Exception as error:
+            if job_open:
+                gdi.AbortDoc(dc)
+                raise RuntimeError('{} {} de {} fileira(s) processada(s). '
+                                   'Confira a fila e a saída da impressora antes de repetir.'.format(
+                                       error, sent, queue.pages))
+            raise
+        finally:
+            gdi.DeleteDC(dc)
+
+
+
+
+class LabelTab:
+    def __init__(self, window, parent):
+        self.window = window
+        self.root = window.root
+        self.batch = None
+        self.copies = {}
+        self.page_index = 0
+        self.queue = None
+        self.photo = None
+        self.printing = False
+        self.result = Queue()
+        self.model = tk.StringVar(self.root, LABEL_MODELS[0][0])
+        self.copy_value = tk.StringVar(self.root, '1')
+        self.selected_only = tk.BooleanVar(self.root, False)
+        self.by_product = tk.BooleanVar(self.root, False)
+        self.summary = tk.StringVar(self.root)
+        self.page_text = tk.StringVar(self.root)
+        self.error_text = tk.StringVar(self.root)
+
+        actions = tk.Frame(parent, bg=C['bg'])
+        actions.pack(side='bottom', fill='x', pady=(SPACE_SM, 0))
+        self.back = window.button(actions, 'Voltar ao cadastro', window.leave_labels, background=C['bg'])
+        self.back.pack(side='left')
+        self.print_button = window.button(actions, 'Imprimir etiquetas…', self.choose_printer,
+                                           True, background=C['bg'])
+        self.print_button.pack(side='right')
+
+        panes = tk.Frame(parent, bg=C['bg'])
+        panes.pack(fill='both', expand=True)
+        panes.columnconfigure(0, minsize=245)
+        panes.columnconfigure(1, weight=1)
+        panes.rowconfigure(0, weight=1)
+        products = window.card(panes)
+        products.grid(row=0, column=0, sticky='nsew', padx=(0, SPACE_MD))
+        side = tk.Frame(products, bg=C['surface'])
+        side.pack(fill='both', expand=True, padx=SPACE_MD, pady=SPACE_SM)
+        window.label(side, 'Produtos', 12, True).pack(anchor='w')
+        self.load_button = window.button(side, 'Abrir Excel', self.open_excel)
+        self.load_button.pack(anchor='w', pady=(4, SPACE_SM))
+        copies_row = tk.Frame(side, bg=C['surface'])
+        copies_row.pack(side='bottom', fill='x', pady=(SPACE_SM, 0))
+        window.label(copies_row, 'Cópias').pack(side='left')
+        self.copy_entry = ttk.Entry(copies_row, textvariable=self.copy_value, width=5)
+        self.copy_entry.pack(side='left', padx=6)
+        self.copy_entry.bind('<Return>', self.apply_copies)
+        self.apply_button = window.button(copies_row, 'Aplicar', self.apply_copies)
+        self.apply_button.pack(side='left')
+        table_frame = tk.Frame(side, bg=C['surface'])
+        table_frame.pack(fill='both', expand=True)
+        self.products = ttk.Treeview(table_frame, style='Mobility.Treeview', columns=('name', 'copies'),
+                                     show='headings', selectmode='browse', height=4)
+        self.products.heading('name', text='Produto')
+        self.products.heading('copies', text='Qtd.')
+        self.products.column('name', width=164, minwidth=120)
+        self.products.column('copies', width=40, minwidth=40, stretch=False, anchor='center')
+        scroll = ttk.Scrollbar(table_frame, command=self.products.yview)
+        self.products.configure(yscrollcommand=scroll.set)
+        scroll.pack(side='right', fill='y')
+        self.products.pack(side='left', fill='both', expand=True)
+        self.products.bind('<<TreeviewSelect>>', self.select_product)
+
+        preview = window.card(panes)
+        preview.grid(row=0, column=1, sticky='nsew')
+        controls = tk.Frame(preview, bg=C['surface'])
+        controls.pack(fill='x', padx=SPACE_MD, pady=(SPACE_SM, 4))
+        window.label(controls, 'Pré-visualização', 12, True).pack(side='left')
+        self.model_picker = ttk.Combobox(controls, state='readonly', textvariable=self.model,
+                                         values=tuple(model[0] for model in LABEL_MODELS), width=17)
+        self.model_picker.pack(side='right')
+        self.model_picker.bind('<<ComboboxSelected>>', self.reset_preview)
+        options = tk.Frame(preview, bg=C['surface'])
+        options.pack(fill='x', padx=SPACE_MD)
+        self.single_button = tk.Checkbutton(options, text='Só o selecionado', variable=self.selected_only,
+                                            command=self.reset_preview, bg=C['surface'], anchor='w')
+        self.single_button.pack(side='left')
+        self.separate_button = tk.Checkbutton(options, text='Separar por produto', variable=self.by_product,
+                                              command=self.reset_preview, bg=C['surface'], anchor='w')
+        self.separate_button.pack(side='right')
+        window.label(preview, variable=self.summary, size=9, color=C['muted']).pack(
+            anchor='w', padx=SPACE_MD, pady=(2, 4))
+
+        navigation = tk.Frame(preview, bg=C['surface'])
+        navigation.pack(side='bottom', fill='x', padx=SPACE_MD, pady=SPACE_SM)
+        self.previous = window.button(navigation, 'Anterior', lambda: self.change_page(-1))
+        self.previous.pack(side='left')
+        self.next = window.button(navigation, 'Próxima', lambda: self.change_page(1))
+        self.next.pack(side='right')
+        window.label(navigation, variable=self.page_text, size=9).pack(expand=True)
+        warning = window.label(preview, variable=self.error_text, color=C['danger'], size=9, justify='left')
+        warning.pack(side='bottom', fill='x', padx=SPACE_MD)
+        warning.bind('<Configure>', lambda event: warning.configure(wraplength=event.width))
+
+        canvas_frame = tk.Frame(preview, bg=C['raised'])
+        canvas_frame.pack(fill='both', expand=True, padx=SPACE_MD)
+        self.canvas = tk.Canvas(canvas_frame, bg=C['raised'], width=1, height=1, highlightthickness=0)
+        x_scroll = ttk.Scrollbar(canvas_frame, orient='horizontal', command=self.canvas.xview)
+        y_scroll = ttk.Scrollbar(canvas_frame, command=self.canvas.yview)
+        x_scroll.pack(side='bottom', fill='x')
+        y_scroll.pack(side='right', fill='y')
+        self.canvas.configure(xscrollcommand=x_scroll.set, yscrollcommand=y_scroll.set)
+        self.canvas.pack(side='left', fill='both', expand=True)
+
+    def open_excel(self):
+        previous = self.window.batch
+        self.window.load()
+        if self.window.batch is not previous:
+            self.window.open_labels()
+
+    def refresh(self):
+        if self.batch is not self.window.batch:
+            self.batch = self.window.batch
+            self.copies = {line: 1 for line, _ in self.batch}
+            rows = self.products.get_children()
+            if rows:
+                self.products.delete(*rows)
+            for line, item in self.batch:
+                self.products.insert('', 'end', iid=str(line),
+                                     values=(item['descricao'] or item['codigo_barras'], 1))
+            if self.batch:
+                self.products.selection_set(str(self.batch[0][0]))
+            self.reset_preview()
+
+    def selected_line(self):
+        selected = self.products.selection()
+        return int(selected[0]) if selected else None
+
+    def select_product(self, event=None):
+        line = self.selected_line()
+        if line is not None:
+            self.copy_value.set(str(self.copies[line]))
+        if self.selected_only.get() and not self.printing:
+            self.reset_preview()
+
+    def apply_copies(self, event=None):
+        line = self.selected_line()
+        if line is None or self.printing:
+            return
+        value = self.copy_value.get().strip()
+        if re.fullmatch(r'[0-9]{1,4}', value) is None:
+            messagebox.showerror('Cópias por produto', 'Informe de 0 a 9.999 cópias. '
+                                 'Use 0 para excluir o produto da impressão.', parent=self.root)
+            return
+        self.copies[line] = int(value)
+        self.products.set(str(line), 'copies', int(value))
+        self.reset_preview()
+
+    def reset_preview(self, event=None):
+        self.page_index = 0
+        self.render_preview()
+
+    def change_page(self, delta):
+        self.page_index += delta
+        self.render_preview()
+
+    def render_preview(self):
+        model = LABEL_MODELS[self.model_picker.current()]
+        self.preview_model = model
+        _, width, _, columns, gap, _ = model
+        selected = self.selected_line() if self.selected_only.get() else None
+        entries = [(line, item, self.copies[line]) for line, item in (self.batch or ())
+                   if self.copies[line] and (not self.selected_only.get() or line == selected)]
+        self.queue = LabelQueue(entries, columns, self.by_product.get())
+        queue = self.queue
+        self.error_text.set('')
+        self.canvas.delete('all')
+        self.canvas.xview_moveto(0)
+        self.canvas.yview_moveto(0)
+        self.canvas.configure(scrollregion=(0, 0, 0, 0))
+        self.photo = None
+        self.print_button.configure(state='disabled')
+        self.previous.configure(state='normal' if self.page_index > 0 else 'disabled')
+        self.next.configure(state='normal' if self.page_index + 1 < queue.pages else 'disabled')
+        width_mm, height_mm = label_paper(model)
+        if not queue.pages:
+            self.page_text.set('')
+            self.summary.set('Abra uma planilha para montar a prévia.' if not self.batch else
+                             'Nenhuma etiqueta no recorte. Confira o produto e a quantidade de cópias.')
+            return
+        self.summary.set('{} etiqueta(s) · {} × {} mm por fileira'.format(queue.total, width_mm, height_mm))
+        self.page_text.set('Fileira {} de {}'.format(self.page_index + 1, queue.pages))
+        w, h = width_mm * LABEL_DOTS_MM, height_mm * LABEL_DOTS_MM
+        errors = []
+        try:
+            with LabelSurface(LabelGDI(), w, h) as surface:
+                for slot, (line, item, _) in enumerate(queue.page(self.page_index)):
+                    try:
+                        draw_product_label(surface, model, slot, item, paint=False)
+                        draw_product_label(surface, model, slot, item)
+                    except ValueError as error:
+                        message = 'Linha {}: {}'.format(line, error)
+                        if message not in errors:
+                            errors.append(message)
+                self.photo = surface.preview_image(self.root).subsample(2)
+        except OSError as error:
+            self.error_text.set(str(error))
+            return
+        padding = SPACE_SM
+        self.canvas.create_image(padding, padding, image=self.photo, anchor='nw')
+        for slot in range(columns):
+            x = padding + slot * (width + gap) * LABEL_DOTS_MM // 2
+            self.canvas.create_rectangle(x, padding, x + width * LABEL_DOTS_MM // 2 - 1,
+                                         padding + h // 2 - 1, outline=C['border'])
+        self.canvas.configure(scrollregion=(0, 0, w // 2 + 2 * padding, h // 2 + 2 * padding))
+        if errors:
+            self.error_text.set('\n'.join(errors))
+        elif not self.printing:
+            self.print_button.configure(state='normal')
+
+    def choose_printer(self):
+        if self.printing or not self.queue.pages or self.error_text.get():
+            return
+        try:
+            import win32print
+            printers = sorted({item[2] for item in win32print.EnumPrinters(
+                win32print.PRINTER_ENUM_LOCAL | win32print.PRINTER_ENUM_CONNECTIONS, None, 2)})
+            if not printers:
+                raise ValueError('Nenhuma impressora instalada no Windows.')
+            try:
+                default = win32print.GetDefaultPrinter()
+            except Exception:
+                default = ''
+        except Exception as error:
+            messagebox.showerror('Impressoras', str(error), parent=self.root)
+            return
+        model, queue = self.preview_model, self.queue
+        popup = tk.Toplevel(self.root)
+        popup.title('Imprimir etiquetas')
+        popup.transient(self.root)
+        popup.resizable(False, False)
+        panel = tk.Frame(popup, bg=C['surface'], padx=SPACE_LG, pady=SPACE_LG)
+        panel.pack(fill='both', expand=True)
+        self.window.label(panel, '{} etiqueta(s) em {} fileira(s)'.format(queue.total, queue.pages),
+                          13, True).pack(anchor='w')
+        width, height = label_paper(model)
+        self.window.label(panel, '{} · mídia de {} × {} mm'.format(model[0], width, height),
+                          color=C['muted']).pack(anchor='w', pady=(2, SPACE_SM))
+        self.window.label(panel, 'Impressora').pack(anchor='w')
+        picker = ttk.Combobox(panel, values=printers, state='readonly', width=43)
+        picker.current(printers.index(default) if default in printers else 0)
+        picker.pack(fill='x', pady=(2, SPACE_MD))
+        buttons = tk.Frame(panel, bg=C['surface'])
+        buttons.pack(fill='x')
+        self.window.button(buttons, 'Cancelar', popup.destroy).pack(side='left')
+
+        def submit():
+            printer = picker.get()
+            popup.destroy()
+            self.send(printer, model, queue)
+
+        self.window.button(buttons, 'Enviar para impressão', submit, True).pack(side='right')
+        popup.bind('<Escape>', lambda event: self.cancel_dialog(popup))
+        popup.grab_set()
+        picker.focus_set()
+
+    @staticmethod
+    def cancel_dialog(popup):
+        popup.destroy()
+        return 'break'
+
+    def send(self, printer, model, queue):
+        self.printing = True
+        readonly = (self.back, self.load_button, self.copy_entry, self.apply_button,
+                    self.model_picker, self.single_button, self.separate_button,
+                    self.previous, self.next, self.print_button)
+        for control in readonly:
+            control.configure(state='disabled')
+        self.window.feedback('Preparando etiquetas e enviando à impressora…')
+
+        def work():
+            try:
+                print_label_queue(printer, model, queue)
+            except Exception as error:
+                self.result.put(str(error))
+            else:
+                self.result.put(None)
+
+        def check():
+            try:
+                error = self.result.get_nowait()
+            except Empty:
+                self.root.after(100, check)
+                return
+            self.printing = False
+            for control in readonly:
+                control.configure(state='readonly' if control is self.model_picker else 'normal')
+            self.render_preview()
+            if error:
+                self.window.feedback('Confira a impressão das etiquetas.', 'failure')
+                messagebox.showerror('Impressão de etiquetas', error, parent=self.root)
+            else:
+                self.window.feedback('{} etiqueta(s) enviada(s) para {}.'.format(queue.total, printer),
+                                     'success')
+
+        Thread(target=work, daemon=True).start()
+        self.root.after(100, check)
+
+
+
+
 class CadastroWindow:
     def __init__(self, root, private_fonts=0):
         self.root = root
-        root.title('SilviaStore | Cadastro de produtos 4.6.2')
+        root.title('SilviaStore | Cadastro de produtos 4.7.0')
         root.configure(bg=C['bg'])
         width = min(1240, root.winfo_screenwidth()-50)
         height = min(680, root.winfo_screenheight()-100)
@@ -1953,6 +2582,11 @@ class CadastroWindow:
         self.page_area = tk.Frame(body, bg=C['bg'])
         self.page_area.pack(fill='both', expand=True)
         self.pages = {name: tk.Frame(self.page_area, bg=C['bg']) for name in self.page_order}
+        self.pages['Etiquetas'] = tk.Frame(self.page_area, bg=C['bg'])
+        self.labels_button = self.button(steps, 'Etiquetas', self.open_labels, background=C['bg'])
+        self.labels_button.grid(row=0, column=len(self.page_order), sticky='ew', padx=(4, 0))
+        self.labels_tab = LabelTab(self, self.pages['Etiquetas'])
+        self.labels_return = 'Planilha'
         self.current_page = None
 
         sheet = self.pages['Planilha']
@@ -2095,9 +2729,21 @@ class CadastroWindow:
             'Conferência': 'Conferir lote',
             'Cadastro': 'Cadastrar produtos',
             'Resultado': 'Resultado do lote',
+            'Etiquetas': 'Etiquetas de produtos',
         }[name])
         if focus is not None:
             focus.focus_set()
+
+    def open_labels(self):
+        if self.running:
+            return
+        if self.current_page != 'Etiquetas':
+            self.labels_return = self.current_page
+        self.show_page('Etiquetas', self.labels_tab.model_picker)
+        self.labels_tab.refresh()
+
+    def leave_labels(self):
+        self.show_page(self.labels_return, self.labels_button)
 
     def toggle_advanced(self):
         if self.advanced.winfo_manager():
@@ -2455,6 +3101,7 @@ class CadastroWindow:
         self.stop_event = Event()
         self.decision = Queue()
         self.running = True
+        self.labels_button.configure(state='disabled')
         self.reviewing = False
         for control in self.mode_buttons:
             control.state(['disabled'])
@@ -2556,6 +3203,7 @@ class CadastroWindow:
 
     def finish(self, kind, payload):
         self.running = False
+        self.labels_button.configure(state='normal')
         self.reviewing = False
         self.review_panel.pack_forget()
         self.stop.configure(state='disabled')
@@ -2608,6 +3256,9 @@ class CadastroWindow:
             self.decision.put(True)
 
     def close(self):
+        if self.labels_tab.printing:
+            self.feedback('Aguarde o envio das etiquetas antes de fechar.', 'warning')
+            return
         if self.running:
             self.request_stop()
             return
