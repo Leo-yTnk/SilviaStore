@@ -1,4 +1,4 @@
-# Versão 4.3.2
+# Versão 4.3.3
 """SilviaStore - Cadastro no Mobility, adaptado para Python 3.4.4 (32 bits).
 Dependencias: openpyxl 2.5.14, jdcal 1.4.1, et_xmlfile 1.0.1,
 pywinauto 0.6.8, six 1.12.0, comtypes 1.1.7 e pywin32 221 (32 bits).
@@ -580,7 +580,15 @@ class Profile:
 
     def verify(self, window, name, value):
         observed = self.field(window, name, ready=False).window_text().strip()
-        if not self.matches(name, observed, value):
+        try:
+            matches = self.matches(name, observed, value)
+        except ValueError as error:
+            raise ValueError('Não foi possível conferir o campo {}. Esperado: {!r}. {}'
+                             .format(name, value, error)) from error
+        if not matches:
+            if name in ('compra', 'venda'):
+                raise ValueError('Valor divergente em {}. Esperado: {!r}. Lido: {!r}. Não confirme.'
+                                 .format(name, value, observed))
             if name == 'grupo':
                 raise ValueError('Grupo recusado pelo Mobility. Código enviado: {!r}. '
                                  'Código lido: {!r}. Confira o código cadastrado no ERP '
@@ -588,18 +596,21 @@ class Profile:
             raise ValueError('Valor divergente no campo {}. Nao confirme.'.format(name))
         return observed
 
-    def write(self, window, name, value):
+    def write(self, window, name, value, verify_immediately=True):
         from pywinauto.keyboard import send_keys
         c = self.focus(window, name)
+        monetary = name in ('compra', 'venda')
         # Escape metacharacters in the keyboard grammar; no Enter is sent here.
         literal = ''.join('{' + ch + '}' if ch in '+^%~(){}' else ch for ch in value)
         self.check_stop()
-        send_keys('^a', pause=0.05)
+        send_keys('{HOME}+{END}' if monetary else '^a', pause=0.05)
         if not c.has_keyboard_focus():
             raise ValueError('Foco perdido em {}.'.format(name))
         self.check_stop()
-        send_keys(literal, with_spaces=True, pause=0.02)
-        return self.verify(window, name, value)
+        send_keys(literal, with_spaces=True, pause=0.05 if monetary else 0.02,
+                  vk_packet=not monetary)
+        if verify_immediately:
+            return self.verify(window, name, value)
 
     def tab(self, form, name):
         self.check_stop()
@@ -761,24 +772,32 @@ class Profile:
         if not is_new and number(current)<0:
             raise ValueError('Estoque negativo: revise manualmente antes de somar a compra.')
         stock = item['quantidade'] if is_new else stock_after_receipt(current,item['quantidade'])
-        stage('Preenchendo estoque e custos')
-        self.write(form,'estoque',stock)
+        stage('Preenchendo o estoque')
+        self.write(form, 'estoque', stock)
         if is_new:
             stage('Selecionando o grupo em Setores')
             self.choose_group(app, form, item['codigo_barras'], item['grupo'], stage)
-        self.tab(form,'custos')
+        stage('Abrindo a aba Custos')
+        self.tab(form, 'custos')
         if self.dialogs(app):
-            raise ValueError('Dialogo inesperado ao abrir Custos. Nao confirme.')
-        self.write(form,'compra',item['compra'])
-        self.write(form,'venda',item['venda'])
+            raise ValueError('Diálogo inesperado ao abrir Custos. Não confirme.')
+        stage('Preenchendo o preço de custo')
+        self.write(form, 'compra', item['compra'], verify_immediately=False)
+        # Delphi can format or recalculate prices when the control loses focus.
+        self.focus(form, 'venda')
+        if self.dialogs(app):
+            raise ValueError('Diálogo inesperado após preencher o custo. Não confirme.')
+        self.verify(form, 'compra', item['compra'])
+        stage('Preenchendo o preço de venda')
+        self.write(form, 'venda', item['venda'], verify_immediately=False)
+        self.focus(form, 'ncm' if is_new else 'compra')
+        if self.dialogs(app):
+            raise ValueError('Diálogo inesperado após preencher o preço de venda. Não confirme.')
+        self.verify(form, 'venda', item['venda'])
         if is_new:
-            self.write(form,'ncm',item['ncm'])
-        # Leave the last edited control, without Enter or Confirmar.
-        self.focus(form,'compra')
-        self.verify(form,'compra',item['compra'])
-        self.verify(form,'venda',item['venda'])
-        if is_new:
-            self.verify(form,'ncm',item['ncm'])
+            stage('Preenchendo o NCM')
+            self.write(form, 'ncm', item['ncm'])
+        stage('Conferindo os dados do produto')
         self.tab(form,'cadastro')
         self.verify(form,'codigo_atual',item['codigo_barras'])
         self.verify(form,'estoque',stock)
@@ -788,6 +807,8 @@ class Profile:
         self.tab(form,'custos')
         self.verify(form,'compra',item['compra'])
         self.verify(form,'venda',item['venda'])
+        if is_new:
+            self.verify(form, 'ncm', item['ncm'])
         if self.dialogs(app):
             raise ValueError('Dialogo inesperado antes da revisao. Nao confirme.')
         result = {'tipo':'novo' if is_new else 'existente','descricao_etiqueta':description,
