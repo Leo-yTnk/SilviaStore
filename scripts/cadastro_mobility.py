@@ -1,4 +1,4 @@
-# Versão 5.0.4
+# Versão 5.0.5
 """SilviaStore - Cadastro no Mobility, adaptado para Python 3.4.4 (32 bits).
 Dependencias: openpyxl 2.5.14, jdcal 1.4.1, et_xmlfile 1.0.1,
 pywinauto 0.6.8, six 1.12.0, comtypes 1.1.7 e pywin32 221 (32 bits).
@@ -496,9 +496,13 @@ class ConfirmationPending(Exception):
     pass
 
 
+class CorrectionRequested(Exception):
+    pass
+
+
 def run_batch(excel, batch, profile_path, review, report, notify=None,
               allow_existing_log=False, automatic=False, stop_event=None, resume=False,
-              confirm_from_program=False, recover=None):
+              confirm_from_program=False, recover=None, pause_event=None):
     log = batch_log(batch)
     with batch_lock(log):
         current = read_batch(excel)
@@ -514,11 +518,13 @@ def run_batch(excel, batch, profile_path, review, report, notify=None,
             raise ValueError('Confira os relatórios anteriores antes de repetir o lote.')
         return run_pending(batch, profile_path, review, report, notify,
                            automatic, stop_event, log, history,
-                           confirm_from_program=confirm_from_program, recover=recover)
+                           confirm_from_program=confirm_from_program, recover=recover,
+                           pause_event=pause_event)
 
 
 def run_pending(batch, profile_path, review, report, notify,
-                automatic, stop_event, log, history, confirm_from_program=False, recover=None):
+                automatic, stop_event, log, history, confirm_from_program=False, recover=None,
+                pause_event=None):
     def check_stop():
         if stop_event is not None and stop_event.is_set():
             raise BatchStopped('Parada solicitada. Confira a edição atual no Mobility.')
@@ -563,11 +569,17 @@ def run_pending(batch, profile_path, review, report, notify,
             if notify is not None:
                 notify('line_start', line, 'Linha iniciada')
             confirmation_pending = False
+            correction = {} if automatic and recover is not None else None
             try:
-                form, result = profile.prepare(app, item, stage)
+                if correction is None:
+                    form, result = profile.prepare(app, item, stage)
+                else:
+                    form, result = profile.prepare(app, item, stage, correction)
                 if automatic:
-                    stage('Gravando e conferindo no Mobility')
                     check_stop()
+                    if correction is not None and pause_event is not None and pause_event.is_set():
+                        raise CorrectionRequested('Pausa solicitada antes de gravar este produto.')
+                    stage('Gravando e conferindo no Mobility')
                     profile.confirm(app, form, item['codigo_barras'], before_confirm)
                     profile.verify_saved(app, item, result)
                     result['verificacao'] = 'releitura'
@@ -607,7 +619,8 @@ def run_pending(batch, profile_path, review, report, notify,
                 can_recover = recover is not None and (stop_event is None or not stop_event.is_set())
                 status = 'gravacao_a_conferir' if uncertain or can_recover else 'interrompido'
                 record(journal, line, item, status, motivo=str(error))
-                save_error(traceback.format_exc())
+                if not isinstance(error, CorrectionRequested):
+                    save_error(traceback.format_exc())
                 if not can_recover:
                     message = ('Confira a gravação no Mobility antes de repetir. ' if uncertain else '') + str(error)
                     if notify is not None:
@@ -615,6 +628,8 @@ def run_pending(batch, profile_path, review, report, notify,
                     else:
                         stage('Falha: ' + message)
                     return confirmed, log, False
+                if pause_event is not None:
+                    pause_event.clear()
                 stage('Aguardando resolução manual desta linha')
                 problem = str(error)
                 result = None
@@ -629,13 +644,17 @@ def run_pending(batch, profile_path, review, report, notify,
                         if form.exists(timeout=0) and form.is_visible():
                             raise ValueError('Feche a ficha do produto e volte à busca.')
                         check_stop()
+                        if correction is not None:
+                            stage('Relendo os dados gravados no Mobility')
+                            result = profile.read_corrected(app, item['codigo_barras'], correction)
+                        else:
+                            result = {'verificacao': 'confirmacao_do_operador',
+                                      'motivo': 'Gravação confirmada pelo operador após resolução manual.'}
                     except BatchStopped:
                         break
                     except Exception as readiness_error:
                         problem = '{} Volte à busca de produtos e marque a caixa novamente.'.format(readiness_error)
                         continue
-                    result = {'verificacao': 'confirmacao_do_operador',
-                              'motivo': 'Gravação confirmada pelo operador após resolução manual.'}
                     if next_product is not None:
                         approved_line = next_product[0]
                     break
@@ -1110,10 +1129,13 @@ class Profile:
         send_keys('{ENTER}', pause=0.12)
         return self.lookup_result(app, code)
 
-    def prepare(self, app, item, stage):
+    def prepare(self, app, item, stage, correction=None):
         stage('Buscando código de barras')
         dialog = self.search(app, item['codigo_barras'])
         is_new = dialog is not None
+        if correction is not None:
+            correction['tipo'] = 'novo' if is_new else 'existente'
+            correction['estoque_anterior'] = '0' if is_new else None
         if is_new:
             if not self.allow_new:
                 raise ValueError('Produto inexistente. Neste primeiro teste, clique Nao no Mobility e use um produto existente.')
@@ -1133,12 +1155,17 @@ class Profile:
         form.wait('ready',timeout=5)
         self.tab(form,'cadastro')
         self.verify(form,'codigo_atual',item['codigo_barras'])
+        if not is_new:
+            current = self.field(form, 'estoque', False).window_text().strip()
+            if correction is not None:
+                number(current)
+                correction['estoque_anterior'] = current
         description = self.write(form,'descricao',item['descricao']) if is_new else self.field(form,'descricao',False).window_text().strip()
         if not description:
             raise ValueError('Descricao vazia. Confira o produto.')
         if is_new:
             self.focus(form,'descricao_resumida')
-        current = self.field(form,'estoque',False).window_text().strip()
+            current = self.field(form, 'estoque', False).window_text().strip()
         if not is_new and number(current)<0:
             raise ValueError('Estoque negativo: revise manualmente antes de somar a compra.')
         stock = item['quantidade'] if is_new else stock_after_receipt(current,item['quantidade'])
@@ -1251,6 +1278,41 @@ class Profile:
             self.verify(form, 'ncm', item['ncm'])
         self.tab(form, 'cadastro')
         self.click_form_button(app, form, 'Cancelar', item['codigo_barras'])
+
+
+    def read_corrected(self, app, code, correction):
+        if self.search(app, code) is not None:
+            raise ValueError('Produto não localizado. Feche o aviso e confira se a gravação foi concluída.')
+        form = self.window(app, 'formulario')
+        form.wait('ready', timeout=5)
+        self.tab(form, 'cadastro')
+        self.verify(form, 'codigo_atual', code)
+        description = self.field(form, 'descricao', False).window_text().strip()
+        stock = self.field(form, 'estoque', False).window_text().strip()
+        group = self.field(form, 'grupo', False).window_text().strip()
+        self.tab(form, 'custos')
+        cost, sale = (format(number(self.field(form, field, False).window_text()), 'f').replace('.', ',')
+                      for field in ('compra', 'venda'))
+        ncm = self.field(form, 'ncm', False).window_text().strip()
+        self.tab(form, 'cadastro')
+        self.click_form_button(app, form, 'Cancelar', code)
+
+        previous = correction.get('estoque_anterior')
+        current_stock = number(stock)
+        quantity = current_stock - number(previous) if previous else None
+        if not description:
+            raise ValueError('A descrição gravada está vazia. Confira a ficha do produto.')
+        if quantity is not None and quantity <= 0:
+            raise ValueError('O estoque gravado não aumentou em relação ao saldo anterior. Confira a entrada.')
+        received = format(quantity, 'f').replace('.', ',') if quantity is not None else None
+        details = ('Dados relidos no Mobility\n{}\nEstoque gravado: {}\n'
+                   'Quantidade apurada pela variação de estoque: {}\nCusto: R$ {} · Venda: R$ {}\n'
+                   'Grupo: {} · NCM: {}').format(description, stock, received or 'saldo anterior indisponível',
+                                                 cost, sale, group or '—', ncm or '—')
+        return {'verificacao': 'releitura_apos_correcao', 'motivo': details,
+                'tipo': correction.get('tipo'), 'descricao_etiqueta': description,
+                'estoque_anterior': previous, 'estoque_enviado': stock, 'quantidade_apurada': received,
+                'compra': cost, 'venda': sale, 'codigo_grupo': group, 'ncm': ncm}
 
 
 PROFILE_EXAMPLE = r'''{
@@ -2771,7 +2833,7 @@ class LabelTab:
 class CadastroWindow:
     def __init__(self, root, private_fonts=0):
         self.root = root
-        root.title('SilviaStore | Cadastro Mobility 5.0.4')
+        root.title('SilviaStore | Cadastro Mobility 5.0.5')
         root.configure(bg=C['bg'])
         width = min(1320, root.winfo_screenwidth()-50)
         height = min(860, root.winfo_screenheight()-100)
@@ -2949,6 +3011,7 @@ class CadastroWindow:
         progress_header.pack(fill='x', padx=16, pady=(8, 2))
         self.label(progress_header, variable=self.live_results, color=C['muted']).pack(side='left')
         self.button(progress_header, 'Ver resultados', self.view_results).pack(side='right')
+        self.pause_correction = self.button(progress_header, 'Pausar para corrigir', self.request_correction)
         self.bar = ttk.Progressbar(live, style='Mobility.Horizontal.TProgressbar', maximum=100)
         self.bar.pack(fill='x', padx=16, pady=(0, 12))
 
@@ -3405,7 +3468,7 @@ class CadastroWindow:
         automatic = self.mode.get() == 'automatic'
         pilot = self.profile is not None and self.profile.get('teste_unitario', True)
         if automatic:
-            message = 'Grava e verifica os itens sem aprovação por linha.'
+            message = 'Grava e verifica sem aprovação por linha. Use Pausar para corrigir durante a execução.'
         else:
             message = 'Confira cada produto e marque a caixa da linha. O programa grava e verifica antes de seguir.'
         if pilot:
@@ -3557,7 +3620,7 @@ class CadastroWindow:
         if self.table.exists(iid):
             self.states[line] = state
             self.table.set(iid, 'etapa', label)
-            self.table.set(iid, 'motivo', message or label)
+            self.table.set(iid, 'motivo', message.splitlines()[0] if message else label)
             tags = (state, 'alternate') if state == 'pending' and line % 2 else (state,)
             self.table.item(iid, tags=tags)
             self.check_table.set(iid, 'confirmado', label)
@@ -3769,8 +3832,12 @@ class CadastroWindow:
                 self.set_row(line, 'pending', 'Pendente')
         self.active_line = None
         self.stop_event = Event()
+        self.pause_event = Event()
         self.decision = Queue()
         self.running = True
+        if automatic:
+            self.pause_correction.configure(state='normal')
+            self.pause_correction.pack(side='right', padx=(0, SPACE_SM))
         for tab in ('Etiquetas', 'Configurações'):
             self.tab_controls[tab].state(['disabled'])
         self.reviewing = False
@@ -3807,6 +3874,13 @@ class CadastroWindow:
             return wait_for_check('Conferir gravação', 'Autorizar gravação deste produto', message)
 
         def recover(item, problem, next_product):
+            if automatic:
+                message = ('{}\n\nNo Mobility, confira a ficha do produto {} e grave a correção. '
+                           'Se a entrada já estiver correta e gravada, basta voltar à busca. '
+                           'Feche a ficha e qualquer aviso antes de continuar.').format(
+                               problem, item['codigo_barras'])
+                return wait_for_check('Corrigir no Mobility', 'Reler dados gravados e continuar',
+                                      message, recovering=True)
             message = ('Produto a conferir · {} · {} unidade(s)\n{}\n{}\n'
                        'Se a entrada já foi gravada, confira o registro. Caso contrário, conclua a entrada. '
                        'Volte à busca de produtos.').format(
@@ -3830,7 +3904,7 @@ class CadastroWindow:
                                lambda line, stage:self.events.put(('stage', (line, stage))),
                                notify=notify, allow_existing_log=permission, automatic=automatic,
                                stop_event=self.stop_event, resume=resume, confirm_from_program=True,
-                               recover=recover)
+                               recover=recover, pause_event=self.pause_event)
             self.events.put(('done', result))
         except BatchStopped as error:
             self.events.put(('stopped', str(error)))
@@ -3858,6 +3932,7 @@ class CadastroWindow:
                         continue
                     title, action, message, recovering = payload
                     self.reviewing = True
+                    self.pause_correction.configure(state='disabled')
                     self.review_checked.set(False)
                     self.review_title.set('{} · linha {}'.format(title, self.active_line))
                     self.review_approve.configure(text=action)
@@ -3892,6 +3967,8 @@ class CadastroWindow:
             name = item['descricao'] or item['codigo_barras']
             self.current_item.set('Linha {}  ·  {}'.format(line, name))
             self.set_row(line, 'active', 'Em andamento')
+            if not self.stop_event.is_set() and not self.pause_event.is_set():
+                self.pause_correction.configure(state='normal')
             return
         state, label, severity = {
             'line_success': ('success', 'Confirmado', 'success'),
@@ -3902,10 +3979,11 @@ class CadastroWindow:
         self.set_row(line, state, label, message)
         self.record_activity('Linha {} · {}'.format(line, label))
         self.active_line = None
-        self.feedback('Linha {} · {}'.format(line, message), severity)
+        self.feedback('Linha {} · {}'.format(line, message.splitlines()[0]), severity)
 
     def finish(self, kind, payload):
         self.running = False
+        self.pause_correction.pack_forget()
         for tab in ('Etiquetas', 'Configurações'):
             self.tab_controls[tab].state(['!disabled'])
         self.reviewing = False
@@ -3937,10 +4015,18 @@ class CadastroWindow:
         self.cadastro_page = 'Conferência'
         self.view_results()
 
+    def request_correction(self):
+        if not self.running or self.reviewing or self.stop_event.is_set() or self.pause_event.is_set():
+            return
+        self.pause_event.set()
+        self.pause_correction.configure(state='disabled')
+        self.feedback('Pausa solicitada para o próximo produto que ainda não começou a gravar.', 'warning')
+
     def request_stop(self):
         if not self.running or self.stop_event.is_set():
             return
         self.stop_event.set()
+        self.pause_correction.configure(state='disabled')
         if self.reviewing:
             self.reviewing = False
             self.layout_review(self.page_shell.winfo_height())
