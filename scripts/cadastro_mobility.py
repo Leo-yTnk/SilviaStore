@@ -1,4 +1,4 @@
-# Versão 5.0.2
+# Versão 5.0.3
 """SilviaStore - Cadastro no Mobility, adaptado para Python 3.4.4 (32 bits).
 Dependencias: openpyxl 2.5.14, jdcal 1.4.1, et_xmlfile 1.0.1,
 pywinauto 0.6.8, six 1.12.0, comtypes 1.1.7 e pywin32 221 (32 bits).
@@ -1939,8 +1939,10 @@ LABEL_MODELS = (
     ('Toys Landy', 50, 75, 2, 0, 'toys'),
 )
 LABEL_DOTS_MM = 8
+LABEL_JOB_FORMAT = 'SilviaStore/etiquetas'
+DEFAULT_LABEL_PRINTER = 'ZDesigner TLP 2844 (Copiar 1)'
 SETTINGS_DEFAULTS = {'label_model': LABEL_MODELS[0][0], 'labels_by_product': False,
-                     'reduce_motion': False, 'label_printer': 'Zebra TLP 2844'}
+                     'reduce_motion': False, 'label_printer': DEFAULT_LABEL_PRINTER}
 
 
 def settings_path():
@@ -1959,20 +1961,22 @@ def load_settings(path):
             settings['label_model'] = data['label_model']
         if isinstance(data.get('label_printer'), str):
             settings['label_printer'] = data['label_printer']
+            if settings['label_printer'] == 'Zebra TLP 2844':
+                settings['label_printer'] = DEFAULT_LABEL_PRINTER
         for key in ('labels_by_product', 'reduce_motion'):
             if isinstance(data.get(key), bool):
                 settings[key] = data[key]
     return settings
 
 
-def save_settings(path, settings):
+def save_json_atomically(path, data):
     os.makedirs(str(path.parent), exist_ok=True)
     temp = None
     try:
         with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=str(path.parent),
                                          delete=False) as output:
             temp = output.name
-            json.dump(settings, output, ensure_ascii=False, indent=2)
+            json.dump(data, output, ensure_ascii=False, indent=2)
         os.replace(temp, str(path))
         temp = None
     finally:
@@ -2041,6 +2045,52 @@ class LabelQueue:
             return [entry] * min(self.columns, entry[2] - (index - start) * self.columns)
         return [self.entries[bisect_right(self.ends, slot)]
                 for slot in range(index * self.columns, min((index + 1) * self.columns, self.total))]
+
+
+def read_label_job(path):
+    with path.open('r', encoding='utf-8-sig') as source:
+        data = json.load(source)
+    if (not isinstance(data, dict) or data.get('formato') != LABEL_JOB_FORMAT
+            or type(data.get('versao')) is not int or data['versao'] != 1):
+        raise ValueError('Escolha um arquivo .ldl gerado pela aba Etiquetas da SilviaStore.')
+    model = next((option for option in LABEL_MODELS if option[-1] == data.get('modelo')), None)
+    rows = data.get('produtos')
+    by_product = data.get('separar_por_produto')
+    if model is None or not isinstance(rows, list) or not rows or type(by_product) is not bool:
+        raise ValueError('Modelo, produtos ou agrupamento inválido no arquivo .ldl.')
+
+    entries = []
+    for index, row in enumerate(rows, 1):
+        if not isinstance(row, dict):
+            raise ValueError('Produto {} inválido no arquivo .ldl.'.format(index))
+        name, code, copies = row.get('descricao'), row.get('codigo_barras'), row.get('copias')
+        if (not isinstance(name, str) or not name.strip() or not isinstance(code, str)
+                or (code and re.fullmatch(r'[0-9]+', code) is None)
+                or (model[-1] != 'price' and not code)
+                or type(copies) is not int or not 1 <= copies <= 999999999):
+            raise ValueError('Descrição, código de barras ou cópias inválidas no produto {}.'.format(index))
+        item = {'descricao': name, 'codigo_barras': code,
+                'venda': price(row.get('venda'), 'venda')}
+        entries.append((index, item, copies))
+    return model, LabelQueue(entries, model[3], by_product)
+
+
+def save_label_job(path, model, queue):
+    rows = []
+    for _, item, copies in queue.entries:
+        row = {key: item[key] for key in ('descricao', 'codigo_barras', 'venda')}
+        row['copias'] = copies
+        rows.append(row)
+    save_json_atomically(path, {'formato': LABEL_JOB_FORMAT, 'versao': 1, 'modelo': model[-1],
+                                'separar_por_produto': queue.by_product, 'produtos': rows})
+
+
+def list_printers():
+    import win32print
+    flags = win32print.PRINTER_ENUM_LOCAL | win32print.PRINTER_ENUM_CONNECTIONS
+    records = win32print.EnumPrinters(flags, None, 4)
+    return sorted({record['pPrinterName'] for record in records if record['pPrinterName']},
+                  key=str.lower)
 
 
 class LabelGDI:
@@ -2234,17 +2284,20 @@ def draw_product_label(surface, model, slot, item, paint=True):
         surface.text(box(1, 15.25, width - 1, 20), amount, 38, 15, True, paint=paint)
 
 
+def validate_label_queue(surface, model, queue):
+    for line, item, _ in queue.entries:
+        try:
+            draw_product_label(surface, model, 0, item, paint=False)
+        except ValueError as error:
+            raise ValueError('Linha {}: {}'.format(line, error))
+
+
 def print_label_queue(printer, model, queue):
     gdi = LabelGDI()
     paper_width, paper_height = label_paper(model)
     raster_width, raster_height = paper_width * LABEL_DOTS_MM, paper_height * LABEL_DOTS_MM
     with LabelSurface(gdi, raster_width, raster_height) as surface:
-        # Validate every product before opening a spool job.
-        for line, item, _ in queue.entries:
-            try:
-                draw_product_label(surface, model, 0, item, paint=False)
-            except ValueError as error:
-                raise ValueError('Linha {}: {}'.format(line, error))
+        validate_label_queue(surface, model, queue)
         import win32print
         try:
             handle = win32print.OpenPrinter(printer)
@@ -2325,6 +2378,8 @@ class LabelTab:
         self.window = window
         self.root = window.root
         self.batch = None
+        self.sheet_batch = None
+        self.opened_job = False
         self.copies = {}
         self.page_index = 0
         self.queue = None
@@ -2344,6 +2399,10 @@ class LabelTab:
         self.print_button = window.button(actions, 'Imprimir etiquetas', self.choose_printer,
                                            True, background=C['bg'], icon='print')
         self.print_button.pack(side='right')
+        self.save_job_button = window.button(actions, 'Salvar .ldl', self.save_job, background=C['bg'])
+        self.save_job_button.pack(side='right', padx=(0, SPACE_SM))
+        self.open_job_button = window.button(actions, 'Abrir .ldl', self.open_job, background=C['bg'])
+        self.open_job_button.pack(side='left')
 
         panes = tk.Frame(parent, bg=C['bg'])
         panes.pack(fill='both', expand=True)
@@ -2357,8 +2416,8 @@ class LabelTab:
         window.label(side, 'Produtos e cópias', 13, True).pack(anchor='w')
         self.load_button = window.button(side, 'Abrir Excel', self.open_excel, icon='folder')
         self.load_button.pack(anchor='w', pady=(4, SPACE_SM))
-        window.label(side, 'Cópias iniciais = quantidade comprada', size=9, color=C['muted']).pack(
-            side='bottom', anchor='w', pady=(5, 0))
+        self.copy_hint = window.label(side, size=9, color=C['muted'])
+        self.copy_hint.pack(side='bottom', anchor='w', pady=(5, 0))
         copies_row = tk.Frame(side, bg=C['surface'])
         copies_row.pack(side='bottom', fill='x', pady=(SPACE_SM, 0))
         window.label(copies_row, 'Cópias').pack(side='left')
@@ -2426,20 +2485,69 @@ class LabelTab:
         self.window.load(for_labels=True)
 
     def refresh(self):
-        if self.batch is not self.window.batch:
-            self.batch = self.window.batch
-            self.copies = {line: int(item['quantidade']) for line, item in self.batch}
-            rows = self.products.get_children()
-            if rows:
-                self.products.delete(*rows)
-            for line, item in self.batch:
-                self.products.insert('', 'end', iid=str(line),
-                                     values=(item['descricao'] or item['codigo_barras'], self.copies[line]))
-            if self.batch:
-                self.products.selection_set(str(self.batch[0][0]))
-                self.products.focus(str(self.batch[0][0]))
-            self.select_product(refresh=False)
-            self.reset_preview()
+        if self.sheet_batch is not self.window.batch:
+            self.sheet_batch = self.window.batch
+            self.opened_job = False
+            entries = [(line, item, int(item['quantidade'])) for line, item in self.sheet_batch]
+            self.set_products(entries)
+
+    def set_products(self, entries):
+        self.batch = [(line, item) for line, item, _ in entries]
+        self.copies = {line: copies for line, _, copies in entries}
+        self.copy_hint.configure(text='Cópias carregadas do .ldl' if self.opened_job else
+                                 'Cópias iniciais = quantidade comprada')
+        rows = self.products.get_children()
+        if rows:
+            self.products.delete(*rows)
+        for line, item, copies in entries:
+            self.products.insert('', 'end', iid=str(line),
+                                 values=(item['descricao'] or item['codigo_barras'], copies))
+        if self.batch:
+            first = str(self.batch[0][0])
+            self.products.selection_set(first)
+            self.products.focus(first)
+        self.select_product(refresh=False)
+        self.reset_preview()
+
+    def open_job(self):
+        if self.printing:
+            return
+        path = filedialog.askopenfilename(parent=self.root, title='Abrir lote de etiquetas',
+                                          filetypes=[('Lote de etiquetas SilviaStore', '*.ldl')])
+        if not path:
+            return
+        try:
+            model, queue = read_label_job(Path(path))
+        except (OSError, ValueError) as error:
+            messagebox.showerror('Abrir lote de etiquetas', str(error), parent=self.root)
+            return
+        self.sheet_batch = self.window.batch
+        self.opened_job = True
+        self.model.set(model[0])
+        self.by_product.set(queue.by_product)
+        self.selected_only.set(False)
+        self.set_products(queue.entries)
+        self.window.feedback('Lote .ldl aberto. Confira a prévia antes de imprimir.', 'success')
+
+    def save_job(self):
+        if self.printing or not self.queue.pages or self.error_text.get():
+            return
+        model, queue = self.preview_model, self.queue
+        path = filedialog.asksaveasfilename(parent=self.root, title='Salvar lote para imprimir depois',
+                                            initialfile='etiquetas.ldl', defaultextension='.ldl',
+                                            filetypes=[('Lote de etiquetas SilviaStore', '*.ldl')])
+        if not path:
+            return
+        try:
+            width, height = label_paper(model)
+            with LabelSurface(LabelGDI(), width * LABEL_DOTS_MM, height * LABEL_DOTS_MM) as surface:
+                validate_label_queue(surface, model, queue)
+            save_label_job(Path(path), model, queue)
+        except (OSError, ValueError) as error:
+            messagebox.showerror('Salvar lote de etiquetas', str(error), parent=self.root)
+            return
+        self.window.feedback('{} etiqueta(s) salva(s) em {}.'.format(queue.total, Path(path).name),
+                             'success')
 
     def selected_line(self):
         selected = self.products.selection()
@@ -2493,6 +2601,7 @@ class LabelTab:
         self.canvas.configure(scrollregion=(0, 0, 0, 0))
         self.photo = None
         self.print_button.configure(state='disabled')
+        self.save_job_button.configure(state='disabled')
         self.previous.configure(state='normal' if self.page_index > 0 else 'disabled')
         self.next.configure(state='normal' if self.page_index + 1 < queue.pages else 'disabled')
         width_mm, height_mm = label_paper(model)
@@ -2530,14 +2639,14 @@ class LabelTab:
             self.error_text.set('\n'.join(errors))
         elif not self.printing:
             self.print_button.configure(state='normal')
+            self.save_job_button.configure(state='normal')
 
     def choose_printer(self):
         if self.printing or not self.queue.pages or self.error_text.get():
             return
         try:
             import win32print
-            printers = sorted({item[2] for item in win32print.EnumPrinters(
-                win32print.PRINTER_ENUM_LOCAL | win32print.PRINTER_ENUM_CONNECTIONS, None, 4)})
+            printers = list_printers()
             if not printers:
                 raise ValueError('Nenhuma impressora instalada no Windows.')
             try:
@@ -2569,6 +2678,10 @@ class LabelTab:
             matches = [name for name in printers if preferred.lower() in name.lower()]
             if len(matches) == 1:
                 match = matches[0]
+        if match is None and preferred == DEFAULT_LABEL_PRINTER:
+            matches = [name for name in printers if name.lower().startswith('zdesigner tlp 2844')]
+            if len(matches) == 1:
+                match = matches[0]
         picker.set(match or preferred or (default if default in printers else ''))
         picker.pack(fill='x', pady=(2, SPACE_MD))
         buttons = tk.Frame(panel, bg=C['surface'])
@@ -2597,7 +2710,8 @@ class LabelTab:
         self.printing = True
         readonly = (self.load_button, self.copy_entry, self.apply_button,
                     self.model_picker, self.single_button, self.separate_button,
-                    self.previous, self.next, self.print_button)
+                    self.previous, self.next, self.print_button, self.open_job_button,
+                    self.save_job_button)
         for control in readonly:
             control.configure(state='disabled')
         self.window.feedback('Preparando etiquetas e enviando à impressora…')
@@ -2637,7 +2751,7 @@ class LabelTab:
 class CadastroWindow:
     def __init__(self, root, private_fonts=0):
         self.root = root
-        root.title('SilviaStore | Cadastro Mobility 5.0.1')
+        root.title('SilviaStore | Cadastro Mobility 5.0.3')
         root.configure(bg=C['bg'])
         width = min(1320, root.winfo_screenwidth()-50)
         height = min(860, root.winfo_screenheight()-100)
@@ -3101,17 +3215,22 @@ class CadastroWindow:
         printer_picker = ttk.Combobox(printer_row, textvariable=self.preferred_printer, width=35)
         printer_picker.pack(side='left', fill='x', expand=True)
 
-        def refresh_printers():
+        def refresh_printers(notify=False):
             try:
-                import win32print
-                names = sorted({item[2] for item in win32print.EnumPrinters(
-                    win32print.PRINTER_ENUM_LOCAL | win32print.PRINTER_ENUM_CONNECTIONS, None, 4)})
-                printer_picker.configure(values=names)
+                names = list_printers()
             except Exception as error:
                 self.feedback('Não foi possível listar impressoras: {}'.format(error), 'failure')
+                return
+            printer_picker.configure(values=names)
+            if notify:
+                if names:
+                    self.feedback('{} impressora(s) encontrada(s).'.format(len(names)), 'success')
+                else:
+                    self.feedback('Nenhuma impressora instalada no Windows.', 'warning')
 
         printer_picker.configure(postcommand=refresh_printers)
-        self.button(printer_row, 'Atualizar lista', refresh_printers).pack(side='right', padx=(SPACE_SM, 0))
+        self.button(printer_row, 'Atualizar lista', lambda: refresh_printers(notify=True)).pack(
+            side='right', padx=(SPACE_SM, 0))
 
         appearance = self.section(page, 'Aparência')
         self.reduce_motion = tk.BooleanVar(self.root, self.settings['reduce_motion'])
@@ -3131,7 +3250,7 @@ class CadastroWindow:
                     'reduce_motion': self.reduce_motion.get(),
                     'label_printer': self.preferred_printer.get().strip()}
         try:
-            save_settings(settings_path(), settings)
+            save_json_atomically(settings_path(), settings)
         except OSError as error:
             self.feedback('Não foi possível salvar as preferências. {}'.format(error), 'failure')
             return
@@ -3140,7 +3259,7 @@ class CadastroWindow:
         changed = False
         for key, variable in (('label_model', self.labels_tab.model),
                               ('labels_by_product', self.labels_tab.by_product)):
-            if settings[key] != previous[key]:
+            if settings[key] != previous[key] and not self.labels_tab.opened_job:
                 variable.set(settings[key])
                 changed = True
         if changed and self.labels_tab.batch is not None and not self.labels_tab.printing:
