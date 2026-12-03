@@ -1,4 +1,4 @@
-# Versão 5.0.3
+# Versão 5.0.4
 """SilviaStore - Cadastro no Mobility, adaptado para Python 3.4.4 (32 bits).
 Dependencias: openpyxl 2.5.14, jdcal 1.4.1, et_xmlfile 1.0.1,
 pywinauto 0.6.8, six 1.12.0, comtypes 1.1.7 e pywin32 221 (32 bits).
@@ -378,6 +378,17 @@ def review_text(item, result):
     return '\n'.join(lines)
 
 
+def planned_review_text(line, item):
+    lines = ['Próximo produto · linha {}'.format(line),
+             'Descrição informada: {}'.format(item['descricao'] or 'manter a do cadastro'),
+             'Código: {}'.format(item['codigo_barras']),
+             'Quantidade a adicionar ao estoque: {}'.format(item['quantidade']),
+             'Custo com impostos: R$ {}  |  Venda: R$ {}'.format(item['compra'], item['venda'])]
+    if item['grupo'] or item['ncm']:
+        lines.append('Se for novo: grupo {}  |  NCM {}'.format(item['grupo'] or '—', item['ncm'] or '—'))
+    return '\n'.join(lines)
+
+
 def review_instructions():
     return ('Confira os valores e clique em Confirmar no Mobility. Feche o aviso de gravação, '
             'se aparecer, e volte aqui para clicar em Verificar gravação. '
@@ -532,7 +543,10 @@ def run_pending(batch, profile_path, review, report, notify,
     with log.open('a', encoding='utf-8') as journal:
         if notify is not None:
             notify('report', None, str(log))
-        for line, item in pending:
+        approved_line = None
+        for index, (line, item) in enumerate(pending):
+            approved = line == approved_line
+            approved_line = None
             if stop_event is not None and stop_event.is_set():
                 return confirmed, log, False
 
@@ -558,13 +572,14 @@ def run_pending(batch, profile_path, review, report, notify,
                     profile.verify_saved(app, item, result)
                     result['verificacao'] = 'releitura'
                 else:
-                    stage('Aguardando confirmação no programa' if confirm_from_program
-                          else 'Aguardando revisão manual no Mobility')
-                    check_stop()
-                    confirmation_pending = True
-                    record(journal, line, item, 'em_revisao')
-                    if not review(item, result):
-                        raise BatchStopped('Revisão interrompida. Confira a edição no Mobility.')
+                    if not approved:
+                        stage('Aguardando confirmação no programa' if confirm_from_program
+                              else 'Aguardando revisão manual no Mobility')
+                        check_stop()
+                        confirmation_pending = True
+                        record(journal, line, item, 'em_revisao')
+                        if not review(item, result):
+                            raise BatchStopped('Revisão interrompida. Confira a edição no Mobility.')
                     if confirm_from_program:
                         check_stop()
                         stage('Reconferindo os dados antes de gravar')
@@ -603,7 +618,10 @@ def run_pending(batch, profile_path, review, report, notify,
                 stage('Aguardando resolução manual desta linha')
                 problem = str(error)
                 result = None
-                while recover(item, problem):
+                next_product = None
+                if confirm_from_program and not automatic and index + 1 < len(pending):
+                    next_product = pending[index + 1]
+                while recover(item, problem, next_product):
                     try:
                         check_stop()
                         profile.check_start(app)
@@ -618,6 +636,8 @@ def run_pending(batch, profile_path, review, report, notify,
                         continue
                     result = {'verificacao': 'confirmacao_do_operador',
                               'motivo': 'Gravação confirmada pelo operador após resolução manual.'}
+                    if next_product is not None:
+                        approved_line = next_product[0]
                     break
                 if result is None:
                     if notify is not None:
@@ -2751,7 +2771,7 @@ class LabelTab:
 class CadastroWindow:
     def __init__(self, root, private_fonts=0):
         self.root = root
-        root.title('SilviaStore | Cadastro Mobility 5.0.3')
+        root.title('SilviaStore | Cadastro Mobility 5.0.4')
         root.configure(bg=C['bg'])
         width = min(1320, root.winfo_screenwidth()-50)
         height = min(860, root.winfo_screenheight()-100)
@@ -2951,6 +2971,9 @@ class CadastroWindow:
                                              command=self.answer, bg=C['amber_bg'], fg=C['text'],
                                              activebackground=C['amber_bg'], activeforeground=C['text'],
                                              font=(self.body_font, 10), anchor='w', takefocus=True)
+        self.review_approve.configure(justify='left')
+        self.review_approve.bind('<Configure>', lambda event: self.review_approve.configure(
+            wraplength=max(100, event.width - 28)))
         self.review_approve.pack(fill='x')
 
         result = self.pages['Resultado']
@@ -3764,8 +3787,10 @@ class CadastroWindow:
         Thread(target=self.work, args=(config, bool(logs), automatic, resume), daemon=True).start()
 
     def work(self, config, permission, automatic, resume):
-        def wait_for_check(kind, message):
-            self.events.put(('review', (kind, message)))
+        previous = None
+
+        def wait_for_check(title, action, message, recovering=False):
+            self.events.put(('review', (title, action, message, recovering)))
             while not self.stop_event.is_set():
                 try:
                     return self.decision.get(timeout=0.08)
@@ -3774,16 +3799,30 @@ class CadastroWindow:
             return False
 
         def review(item, result):
-            return wait_for_check('approval', review_text(item, result) + '\n\n' +
-                                  'Confira os valores e marque a caixa para autorizar a gravação pelo app.')
+            message = review_text(item, result)
+            if previous is not None:
+                line, prior = previous
+                message = 'Produto anterior · linha {} · confirmado\n{} · {}\n\nPróximo produto\n{}'.format(
+                    line, prior['codigo_barras'], prior['descricao'] or 'Produto existente', message)
+            return wait_for_check('Conferir gravação', 'Autorizar gravação deste produto', message)
 
-        def recover(item, problem):
-            return wait_for_check('recovery', '{}\n\nProduto {} · {} unidade(s). '
-                                  'Se já foi gravado, confira o registro. Caso contrário, conclua a entrada '
-                                  'no Mobility. Volte à busca de produtos e marque a caixa no app.'.format(
-                                      problem, item['codigo_barras'], item['quantidade']))
+        def recover(item, problem, next_product):
+            message = ('Produto a conferir · {} · {} unidade(s)\n{}\n{}\n'
+                       'Se a entrada já foi gravada, confira o registro. Caso contrário, conclua a entrada. '
+                       'Volte à busca de produtos.').format(
+                           item['codigo_barras'], item['quantidade'], item['descricao'], problem)
+            action = 'Gravação conferida — continuar'
+            if next_product is not None:
+                message += '\n\n' + planned_review_text(*next_product)
+                action = 'Confirmar a gravação anterior e autorizar o próximo produto'
+            return wait_for_check('Conferir e continuar', action, message, recovering=True)
+
+        items = dict(self.batch)
 
         def notify(kind, line, message):
+            nonlocal previous
+            if kind == 'line_success':
+                previous = (line, items[line])
             self.events.put(('notify', (kind, line, message)))
 
         try:
@@ -3817,14 +3856,11 @@ class CadastroWindow:
                 elif kind == 'review':
                     if self.stop_event.is_set():
                         continue
-                    review_kind, message = payload
-                    recovering = review_kind == 'recovery'
+                    title, action, message, recovering = payload
                     self.reviewing = True
                     self.review_checked.set(False)
-                    self.review_title.set(('Resolver linha {}' if recovering else 'Conferir linha {}')
-                                          .format(self.active_line))
-                    self.review_approve.configure(text='Gravação conferida — seguir para a próxima linha' if recovering
-                                                  else 'Autorizar gravação desta linha e avançar')
+                    self.review_title.set('{} · linha {}'.format(title, self.active_line))
+                    self.review_approve.configure(text=action)
                     if self.active_line is not None:
                         self.set_row(self.active_line, 'uncertain' if recovering else 'review',
                                      'A conferir' if recovering else 'Em revisão', message)
@@ -3836,8 +3872,7 @@ class CadastroWindow:
                     self.root.lift()
                     if self.current_page == 'Cadastro':
                         self.review_approve.focus_set()
-                    self.feedback('Resolva a linha e confirme na aba Cadastro.' if recovering else
-                                  'Confira os valores e marque a caixa na aba Cadastro.', 'warning')
+                    self.feedback('Confira os dados e marque a caixa na aba Cadastro.', 'warning')
                 elif kind in ('error', 'done', 'stopped'):
                     self.finish(kind, payload)
         finally:
