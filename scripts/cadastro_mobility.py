@@ -1,4 +1,4 @@
-# Versão 5.0.0
+# Versão 5.0.1
 """SilviaStore - Cadastro no Mobility, adaptado para Python 3.4.4 (32 bits).
 Dependencias: openpyxl 2.5.14, jdcal 1.4.1, et_xmlfile 1.0.1,
 pywinauto 0.6.8, six 1.12.0, comtypes 1.1.7 e pywin32 221 (32 bits).
@@ -1490,6 +1490,28 @@ def client_animation_enabled():
         return False
 
 
+def configure_ui_dpi():
+    if os.name != 'nt':
+        return
+    user = ctypes.windll.user32
+    try:
+        set_thread_dpi = user.SetThreadDpiAwarenessContext
+    except AttributeError:
+        # Windows 7 only supports a process-wide setting. Call before Tk().
+        user.SetProcessDPIAware()
+        return
+    get_thread_dpi = user.GetThreadDpiAwarenessContext
+    get_thread_dpi.restype = ctypes.c_void_p
+    get_awareness = user.GetAwarenessFromDpiAwarenessContext
+    get_awareness.argtypes = (ctypes.c_void_p,)
+    get_awareness.restype = ctypes.c_int
+    if get_awareness(get_thread_dpi()) <= 0:
+        # Keep the Mobility worker's DPI context independent of the Tk window.
+        set_thread_dpi.argtypes = (ctypes.c_void_p,)
+        set_thread_dpi.restype = ctypes.c_void_p
+        set_thread_dpi(ctypes.c_void_p(-2))  # DPI_AWARENESS_CONTEXT_SYSTEM_AWARE
+
+
 def rounded_mask(size, radius):
     for y in range(size):
         dy = max(radius - y - 0.5, y + 0.5 - (size - radius), 0)
@@ -2584,7 +2606,7 @@ class LabelTab:
 class CadastroWindow:
     def __init__(self, root, private_fonts=0):
         self.root = root
-        root.title('SilviaStore | Cadastro Mobility 5.0.0')
+        root.title('SilviaStore | Cadastro Mobility 5.0.1')
         root.configure(bg=C['bg'])
         width = min(1320, root.winfo_screenwidth()-50)
         height = min(860, root.winfo_screenheight()-100)
@@ -2603,6 +2625,7 @@ class CadastroWindow:
                                                            exists=True).actual('family')
         self.body_font = installed.get('inter', native_font)
         self.heading_font = installed.get('inter tight', self.body_font)
+        self.icon_scale = root.winfo_fpixels('1i') / 96
         self.excel = None; self.batch = []; self.states = {}; self.active_line = None
         self.profile = None; self.log_path = None
         try:
@@ -3205,6 +3228,7 @@ class CadastroWindow:
         return tk.Label(parent,**opts)
 
     def icon(self, name, color='accent', size=18):
+        size = round(size * self.icon_scale)
         key = (name, color, size)
         if key not in self.icons:
             self.icons[key] = line_icon(self.root, ICON_PATHS[name], C[color], size)
@@ -3746,6 +3770,7 @@ if __name__ == '__main__':
     try:
         if len(sys.argv)>1: cli()
         else:
+            configure_ui_dpi()
             private_fonts = load_private_fonts(Path(__file__).resolve().parent)
             window = tk.Tk()
             CadastroWindow(window, private_fonts)
