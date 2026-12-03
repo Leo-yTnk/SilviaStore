@@ -1,4 +1,4 @@
-# Versão 4.9.0
+# Versão 5.0.0
 """SilviaStore - Cadastro no Mobility, adaptado para Python 3.4.4 (32 bits).
 Dependencias: openpyxl 2.5.14, jdcal 1.4.1, et_xmlfile 1.0.1,
 pywinauto 0.6.8, six 1.12.0, comtypes 1.1.7 e pywin32 221 (32 bits).
@@ -1362,19 +1362,60 @@ from tkinter import filedialog, font, messagebox, ttk
 
 
 
-# Colors from SilviaStore styles/system.css (light theme).
-C = {'bg':'#f4f5fa','nav':'#fbfcff','surface':'#ffffff','raised':'#eef1f8',
-     'border':'#dce0ec','strong':'#a0aac3','text':'#191f35','muted':'#505a73',
-     'accent':'#364bb2','accent_hover':'#283c9b','accent_ink':'#ffffff',
-     'hover':'#e4e8f4','selected':'#e5eaff','selected_ink':'#253979',
-     'mark':'#39458d','mark_ink':'#e4e9ff','metric_border':'#bbc7ef',
-     'success':'#176b50','danger':'#a32640','amber':'#765113','violet':'#583889',
-     'blue_bg':'#e4e9ff','green_bg':'#dcf4e9','red_bg':'#fce5e9',
+# Desktop palette adapted to the reference, with solid surfaces for legacy Tk.
+C = {'bg':'#f6f4fa','nav':'#fbfaff','surface':'#ffffff','raised':'#f5f1fa',
+     'border':'#ded6e9','strong':'#afa1c2','text':'#20172c','muted':'#5c5269',
+     'accent':'#5424a7','accent_hover':'#421881','accent_ink':'#ffffff',
+     'hover':'#f0e8fa','selected':'#eadefa','selected_ink':'#3b1772',
+     'mark':'#39196c','mark_ink':'#ffffff','metric_border':'#c8b6e2',
+     'success':'#17673f','danger':'#a32242','amber':'#765113','violet':'#583889',
+     'blue_bg':'#efe6fa','green_bg':'#e3f4e9','red_bg':'#fce6ec',
      'amber_bg':'#fff0d9','violet_bg':'#f0e7fd'}
 SPACE_SM, SPACE_MD, SPACE_LG = 8, 12, 16
 RADIUS_CONTROL, RADIUS_PANEL = 14, 18
 MOTION_FAST = 0.180
 STOPPING = 'Parada solicitada. Aguardando a etapa atual.'
+
+# Paths on a 20 × 20 grid. Tk renders them locally without an icon font.
+ICON_PATHS = {
+    'box': (((10, 2), (17, 6), (17, 14), (10, 18), (3, 14), (3, 6), (10, 2)),
+            ((3, 6), (10, 10), (17, 6)), ((10, 10), (10, 18))),
+    'tag': (((2, 10), (10, 2), (17, 2), (17, 9), (9, 17), (2, 10)),
+            ((13, 6), (14, 6), (14, 5), (13, 5), (13, 6))),
+    'chart': (((3, 16), (3, 11), (6, 11), (6, 16), (3, 16)),
+              ((9, 16), (9, 7), (12, 7), (12, 16), (9, 16)),
+              ((15, 16), (15, 3), (18, 3), (18, 16), (15, 16))),
+    'settings': (((2, 5), (18, 5)), ((2, 10), (18, 10)), ((2, 15), (18, 15)),
+                 ((6, 3), (6, 7)), ((14, 8), (14, 12)), ((8, 13), (8, 17))),
+    'file': (((4, 2), (11, 2), (16, 7), (16, 18), (4, 18), (4, 2)),
+             ((11, 2), (11, 7), (16, 7)), ((7, 11), (13, 11)), ((7, 14), (13, 14))),
+    'grid': (((2, 3), (18, 3), (18, 17), (2, 17), (2, 3)), ((2, 8), (18, 8)),
+             ((2, 12), (18, 12)), ((7, 3), (7, 17)), ((13, 3), (13, 17))),
+    'folder': (((2, 5), (8, 5), (10, 7), (18, 7), (18, 16), (2, 16), (2, 5)),),
+    'check': (((3, 10), (8, 15), (17, 5)),),
+    'stop': (((4, 4), (16, 4), (16, 16), (4, 16), (4, 4)),),
+    'auto': (((11, 2), (4, 11), (9, 11), (8, 18), (16, 8), (11, 8), (11, 2)),),
+    'next': (((3, 10), (17, 10)), ((11, 4), (17, 10), (11, 16))),
+    'back': (((3, 10), (17, 10)), ((9, 4), (3, 10), (9, 16))),
+    'print': (((5, 7), (5, 2), (15, 2), (15, 7)), ((5, 14), (2, 14), (2, 7), (18, 7),
+               (18, 14), (15, 14)), ((5, 12), (15, 12), (15, 18), (5, 18), (5, 12))),
+    'download': (((10, 2), (10, 12)), ((6, 8), (10, 12), (14, 8)),
+                 ((3, 13), (3, 17), (17, 17), (17, 13))),
+}
+
+
+def line_icon(root, paths, color, size):
+    image = tk.PhotoImage(master=root, width=size, height=size)
+    for path in paths:
+        for start, end in zip(path, path[1:]):
+            x, y = start
+            dx, dy = end[0] - x, end[1] - y
+            length = max(abs(dx), abs(dy)) * 2
+            for step in range(length + 1):
+                px = round((x + dx * step / length) * (size - 2) / 20)
+                py = round((y + dy * step / length) * (size - 2) / 20)
+                image.put(color, to=(px, py, px + 2, py + 2))
+    return image
 
 
 def static_font_file(path):
@@ -1564,7 +1605,7 @@ class ProductEditor:
             self.dialog.bind('<Escape>', lambda event: self.close())
             window.button(footer, 'Cancelar', self.close, background=C['bg']).pack(side='left')
             proceed = window.button(footer, 'Usar planilha', lambda: on_import(self),
-                                    True, background=C['bg'])
+                                    True, background=C['bg'], icon='next')
             proceed.pack(side='right')
             proceed.focus_set()
         else:
@@ -2257,7 +2298,7 @@ class LabelTab:
         actions = tk.Frame(parent, bg=C['bg'])
         actions.pack(side='bottom', fill='x', pady=(SPACE_SM, 0))
         self.print_button = window.button(actions, 'Imprimir etiquetas', self.choose_printer,
-                                           True, background=C['bg'])
+                                           True, background=C['bg'], icon='print')
         self.print_button.pack(side='right')
 
         panes = tk.Frame(parent, bg=C['bg'])
@@ -2270,7 +2311,7 @@ class LabelTab:
         side = tk.Frame(products, bg=C['surface'])
         side.pack(fill='both', expand=True, padx=SPACE_MD, pady=SPACE_SM)
         window.label(side, 'Produtos e cópias', 13, True).pack(anchor='w')
-        self.load_button = window.button(side, 'Abrir Excel', self.open_excel)
+        self.load_button = window.button(side, 'Abrir Excel', self.open_excel, icon='folder')
         self.load_button.pack(anchor='w', pady=(4, SPACE_SM))
         window.label(side, 'Cópias iniciais = quantidade comprada', size=9, color=C['muted']).pack(
             side='bottom', anchor='w', pady=(5, 0))
@@ -2543,10 +2584,10 @@ class LabelTab:
 class CadastroWindow:
     def __init__(self, root, private_fonts=0):
         self.root = root
-        root.title('SilviaStore | Cadastro Mobility 4.9.0')
+        root.title('SilviaStore | Cadastro Mobility 5.0.0')
         root.configure(bg=C['bg'])
-        width = min(1240, root.winfo_screenwidth()-50)
-        height = min(680, root.winfo_screenheight()-100)
+        width = min(1320, root.winfo_screenwidth()-50)
+        height = min(860, root.winfo_screenheight()-100)
         root.geometry('{}x{}'.format(width,height))
         root.minsize(760, 500)
         self.events = Queue(); self.decision = Queue()
@@ -2570,6 +2611,7 @@ class CadastroWindow:
             self.reference = NCM_STARTER, 'Seleção inicial · reimporte o JSON oficial para atualizar'
         self.live_results = tk.StringVar(root)
         self.status = tk.StringVar(root, 'Abra um Excel para começar.')
+        self.recent_events = []
         self.profile_var = tk.StringVar(root, 'Integrado · novos habilitados')
         self.row_details = {}
         self.items_by_line = {}
@@ -2584,15 +2626,18 @@ class CadastroWindow:
         brand = tk.Frame(top,bg=C['nav']); brand.pack(side='left',pady=8)
         self.label(brand,'SilviaStore',16,True,bg=C['nav']).pack(anchor='w')
         self.label(brand, 'Cadastro Mobility', 10, color=C['muted'], bg=C['nav']).pack(anchor='w')
-        self.stop = self.button(top, 'Parar lote', self.request_stop, tone='danger', background=C['nav'])
+        self.stop = self.button(top, 'Parar lote', self.request_stop, tone='danger',
+                                background=C['nav'], icon='stop')
         self.stop.pack(side='right', padx=SPACE_LG)
         self.stop.configure(state='disabled')
         self.modes = tk.Frame(top, bg=C['nav'])
         self.mode_buttons = []
-        for value, title in (('manual', 'Com confirmação'), ('automatic', 'Sem confirmação')):
-            control = ttk.Radiobutton(self.modes, text=title, value=value, variable=self.mode,
+        for value, title, icon in (('manual', 'Com confirmação', 'check'),
+                                   ('automatic', 'Sem confirmação', 'auto')):
+            control = ttk.Radiobutton(self.modes, text=' ' + title, value=value, variable=self.mode,
                                      takefocus=True, command=self.update_mode,
-                                     style='Segment.Mobility.TRadiobutton')
+                                     style='Segment.Mobility.TRadiobutton', compound='left',
+                                     image=self.icon(icon))
             control.pack(side='left', padx=(0, 4))
             self.mode_buttons.append(control)
 
@@ -2612,11 +2657,12 @@ class CadastroWindow:
         self.workspace = tk.StringVar(root, 'Cadastro')
         self.workspace_tabs = ('Cadastro', 'Etiquetas', 'Resultados', 'Configurações')
         self.tab_controls = {}
-        for index, name in enumerate(self.workspace_tabs):
+        for index, (name, icon) in enumerate(zip(self.workspace_tabs, ('box', 'tag', 'chart', 'settings'))):
             nav_inner.columnconfigure(index, weight=1, uniform='tab')
-            control = ttk.Radiobutton(nav_inner, text=name, value=name, variable=self.workspace,
+            control = ttk.Radiobutton(nav_inner, text='  ' + name, value=name, variable=self.workspace,
                                       style='Segment.Mobility.TRadiobutton', takefocus=True,
-                                      command=lambda tab=name: self.switch_workspace(tab))
+                                      command=lambda tab=name: self.switch_workspace(tab),
+                                      compound='left', image=self.icon(icon))
             control.grid(row=0, column=index, sticky='ew', padx=2)
             self.tab_controls[name] = control
             root.bind('<Control-Key-{}>'.format(index + 1),
@@ -2636,63 +2682,74 @@ class CadastroWindow:
         for index, (name, title) in enumerate(zip(self.page_order,
                                                    ('Planilha', 'Conferência', 'Gravação'))):
             self.steps.columnconfigure(index, weight=1, uniform='step')
-            label = self.label(self.steps, '{}  {}'.format(index + 1, title), 9, True, padx=12, pady=5)
+            label = self.label(self.steps, '{}   {}'.format(index + 1, title), 10, True,
+                               anchor='center', padx=8, pady=6)
             label.grid(row=0, column=index, sticky='ew', padx=(0, 4))
             self.step_labels[name] = label
         self.page_title = tk.StringVar(root)
-        self.heading = self.label(body, variable=self.page_title, size=23, bold=True, bg=C['bg'])
-        self.heading.pack(anchor='w', pady=(0, 12))
-        self.page_area = tk.Frame(body, bg=C['bg'])
-        self.page_area.pack(fill='both', expand=True)
+        self.heading = self.label(body, variable=self.page_title, size=24, bold=True, bg=C['bg'])
+        self.heading.pack(anchor='w')
+        self.subtitle = self.label(body, color=C['muted'], bg=C['bg'], size=10)
+        self.subtitle.pack(anchor='w', pady=(1, SPACE_MD))
+        self.page_shell = tk.Frame(body, bg=C['bg'])
+        self.page_shell.pack(fill='both', expand=True)
+        self.page_shell.columnconfigure(0, weight=1)
+        self.page_shell.rowconfigure(0, weight=1)
+        self.page_area = tk.Frame(self.page_shell, bg=C['bg'])
+        self.page_area.grid(row=0, column=0, sticky='nsew')
         self.pages = {name: tk.Frame(self.page_area, bg=C['bg'])
                       for name in self.page_order + ('Resultado', 'Etiquetas', 'Configurações')}
         self.labels_tab = LabelTab(self, self.pages['Etiquetas'])
         self.current_page = None
+        self.build_batch_sidebar()
+        self.page_shell.bind('<Configure>', self.layout_sidebar)
 
         sheet = self.pages['Planilha']
-        upload = self.card(sheet)
-        upload.pack(fill='x')
-        upload_body = tk.Frame(upload, bg=C['surface'])
-        upload_body.pack(fill='x', padx=SPACE_LG, pady=SPACE_LG)
-        sheet_icon = tk.Canvas(upload_body, bg=C['blue_bg'], width=54, height=54, highlightthickness=0)
-        sheet_icon.pack(side='left', anchor='n', padx=(0, SPACE_LG))
-        sheet_icon.create_polygon(15, 9, 32, 9, 40, 17, 40, 44, 15, 44,
-                                  fill=C['surface'], outline=C['accent'], width=2)
-        sheet_icon.create_line(32, 9, 32, 17, 40, 17, fill=C['accent'], width=2)
-        for y in (25, 31, 37):
-            sheet_icon.create_line(21, y, 34, y, fill=C['accent'], width=2)
-        upload_text = tk.Frame(upload_body, bg=C['surface'])
-        upload_text.pack(side='left', fill='x', expand=True)
-        self.label(upload_text, 'Importar planilha', 16, True).pack(anchor='w', pady=(0, 4))
-        self.label(upload_text, 'Selecione um .xlsx com os dados na aba Produtos. O arquivo é somente leitura.',
-                   color=C['muted']).pack(anchor='w')
-        self.open_excel = self.button(upload_text, 'Abrir Excel', self.load, True)
-        self.open_excel.pack(anchor='w', pady=(SPACE_MD, 0))
-        prepare = self.section(sheet, 'Preparar uma planilha')
-        self.label(prepare, 'Preencha no editor ou baixe o modelo para usar no Excel.',
-                   color=C['muted']).pack(anchor='w', pady=(0, SPACE_SM))
-        file_actions = tk.Frame(prepare, bg=C['surface'])
-        file_actions.pack(fill='x')
-        self.button(file_actions, 'Novo no editor', self.open_editor).pack(side='left')
-        self.button(file_actions, 'Baixar modelo', self.create).pack(side='left', padx=(SPACE_SM, 0))
+        imports = tk.Frame(sheet, bg=C['bg'])
+        imports.pack(fill='x', pady=(0, SPACE_MD))
+        imports.columnconfigure(0, weight=1, uniform='source')
+        imports.columnconfigure(1, weight=1, uniform='source')
+        upload = self.entry_card(imports, 0, 'file', 'Importar planilha', 'Abra a aba Produtos de um arquivo .xlsx.')
+        self.open_excel = self.button(upload, 'Abrir Excel', self.load, True, icon='folder')
+        self.open_excel.pack(side='left')
+        prepare = self.entry_card(imports, 1, 'grid', 'Preparar planilha', 'Preencha no editor ou use o modelo do Excel.')
+        self.button(prepare, 'Novo no editor', self.open_editor).pack(side='left')
+        self.button(prepare, 'Baixar modelo', self.create, icon='download').pack(side='left', padx=(SPACE_SM, 0))
+
+        self.sheet_path = tk.StringVar(root, 'Nenhuma planilha carregada')
+        sheet_overview = self.card(sheet)
+        sheet_overview.pack(fill='both', expand=True)
+        self.sheet_content = tk.Frame(sheet_overview, bg=C['surface'])
+        self.sheet_content.pack(fill='both', expand=True, padx=SPACE_MD, pady=SPACE_SM)
+        sheet_heading = tk.Frame(self.sheet_content, bg=C['surface'])
+        sheet_heading.pack(fill='x', pady=(0, SPACE_SM))
+        self.icon_title(sheet_heading, 'grid', 'Planilha de produtos').pack(side='left')
+        self.sheet_continue = self.button(sheet_heading, 'Conferir lote', self.return_to_batch, icon='next')
+        self.sheet_hint = self.label(self.sheet_content, variable=self.sheet_path, color=C['muted'])
+        self.sheet_hint.pack(side='bottom', anchor='w', pady=(4, 0))
 
         check = self.pages['Conferência']
         self.check_info = tk.StringVar(root)
-        self.label(check, variable=self.check_info, bg=C['bg'], bold=True).pack(anchor='w', pady=(0, 6))
+        file_label = self.label(check, variable=self.check_info, bg=C['bg'], bold=True)
+        file_label.pack(fill='x', pady=(0, 6))
+        file_label.bind('<Configure>', lambda event: file_label.configure(wraplength=event.width))
         self.mode_hint = tk.StringVar(root)
-        self.label(check, variable=self.mode_hint, size=9, color=C['muted'],
-                   bg=C['bg']).pack(anchor='w', pady=(0, 8))
+        mode_label = self.label(check, variable=self.mode_hint, size=9, color=C['muted'], bg=C['bg'])
+        mode_label.pack(fill='x', pady=(0, SPACE_SM))
+        mode_label.bind('<Configure>', lambda event: mode_label.configure(wraplength=event.width))
         check_actions = tk.Frame(check, bg=C['bg'])
         check_actions.pack(fill='x', side='bottom', pady=(8, 0))
         self.button(check_actions, 'Voltar', lambda: self.show_page('Planilha', self.open_excel),
-                    background=C['bg']).pack(side='left')
-        self.start = self.button(check_actions, 'Iniciar cadastro', self.run, True, background=C['bg'])
+                    background=C['bg'], icon='back').pack(side='left')
+        self.start = self.button(check_actions, 'Iniciar gravação', self.run, True,
+                                 background=C['bg'], icon='next')
         self.start.pack(side='right')
-        self.check_table = self.make_table(check, False)
+        self.check_table = self.make_table(self.page_area, False)
         self.start.configure(state='disabled')
 
         running = self.pages['Cadastro']
         live = self.card(running)
+        self.live_card = live
         live.pack(fill='x')
         self.current_item = tk.StringVar(root)
         self.live_stage = tk.StringVar(root)
@@ -2711,6 +2768,8 @@ class CadastroWindow:
         self.review_title = tk.StringVar(root)
         self.label(self.review_panel, size=13, bold=True, color=C['amber'], bg=C['amber_bg'],
                    variable=self.review_title).pack(anchor='w', padx=16, pady=(10, 2))
+        review_actions = tk.Frame(self.review_panel, bg=C['amber_bg'])
+        review_actions.pack(side='bottom', fill='x', padx=16, pady=SPACE_SM)
         review_content = tk.Frame(self.review_panel, bg=C['amber_bg'])
         review_content.pack(fill='both', expand=True, padx=16)
         self.review_box = tk.Text(review_content, height=7, wrap='word', font=(self.body_font, 10),
@@ -2719,8 +2778,6 @@ class CadastroWindow:
         self.review_box.configure(yscrollcommand=review_scroll.set)
         review_scroll.pack(side='right', fill='y')
         self.review_box.pack(side='left', fill='both', expand=True)
-        review_actions = tk.Frame(self.review_panel, bg=C['amber_bg'])
-        review_actions.pack(fill='x', padx=16, pady=12)
         self.review_checked = tk.BooleanVar(root, False)
         self.review_approve = tk.Checkbutton(review_actions, variable=self.review_checked,
                                              command=self.answer, bg=C['amber_bg'], fg=C['text'],
@@ -2775,10 +2832,15 @@ class CadastroWindow:
 
     def show_page(self, name, focus=None):
         if name != self.current_page:
+            self.check_frame.pack_forget()
             if self.current_page is not None:
                 self.pages[self.current_page].pack_forget()
             self.current_page = name
             self.pages[name].pack(fill='both', expand=True)
+            table_host = self.pages['Conferência'] if name == 'Conferência' else self.sheet_content
+            if name == 'Conferência' or (name == 'Planilha' and self.batch):
+                self.check_frame.pack(in_=table_host, fill='both', expand=True)
+        self.layout_sidebar()
         in_cadastro = name in self.page_order
         if in_cadastro:
             self.cadastro_page = name
@@ -2803,8 +2865,109 @@ class CadastroWindow:
             'Etiquetas': 'Etiquetas de produtos',
             'Configurações': 'Configurações',
         }[name])
+        icon, subtitle = {
+            'Planilha': ('box', 'Importe ou prepare a planilha com os produtos do lote.'),
+            'Conferência': ('check', 'Revise os dados antes de iniciar a gravação no Mobility.'),
+            'Cadastro': ('box', 'Acompanhe o produto atual e as confirmações do lote.'),
+            'Resultado': ('chart', 'Veja o que foi gravado e as linhas que precisam de atenção.'),
+            'Etiquetas': ('tag', 'Escolha o modelo e confira a prévia antes de imprimir.'),
+            'Configurações': ('settings', 'Gerencie o perfil, a impressão e a aparência.'),
+        }[name]
+        self.heading.configure(image=self.icon(icon, size=26), compound='left')
+        self.subtitle.configure(text=subtitle)
         if focus is not None:
             focus.focus_set()
+
+    def entry_card(self, parent, column, icon, title, description):
+        panel = self.card(parent)
+        panel.grid(row=0, column=column, sticky='nsew',
+                   padx=(0, SPACE_SM) if column == 0 else (SPACE_SM, 0))
+        content = tk.Frame(panel, bg=C['surface'])
+        content.pack(fill='both', expand=True, padx=SPACE_MD, pady=SPACE_MD)
+        self.icon_title(content, icon, title).pack(anchor='w')
+        self.label(content, description, color=C['muted'], size=9).pack(anchor='w', pady=(2, SPACE_SM))
+        actions = tk.Frame(content, bg=C['surface'])
+        actions.pack(fill='x', side='bottom')
+        return actions
+
+    def build_batch_sidebar(self):
+        self.batch_sidebar = self.card(self.page_shell)
+        self.batch_sidebar.configure(width=286)
+        self.batch_sidebar.pack_propagate(False)
+        content = tk.Frame(self.batch_sidebar, bg=C['surface'])
+        content.pack(fill='both', expand=True, padx=SPACE_MD, pady=SPACE_MD)
+        self.icon_title(content, 'chart', 'Resumo do lote').pack(anchor='w', pady=(0, SPACE_MD))
+
+        metrics = tk.Frame(content, bg=C['surface'])
+        metrics.pack(fill='x')
+        self.batch_metrics = []
+        for index, (title, fill, ink) in enumerate((
+                ('Pendentes', 'blue_bg', 'selected_ink'),
+                ('Gravados', 'green_bg', 'success'),
+                ('Com falha', 'red_bg', 'danger'))):
+            metrics.columnconfigure(index, weight=1, uniform='summary')
+            tile = Panel(metrics, C[fill], C[fill], C['surface'])
+            tile.grid(row=0, column=index, sticky='ew', padx=(0, 5) if index < 2 else 0)
+            amount = tk.StringVar(self.root, '0')
+            self.batch_metrics.append(amount)
+            self.label(tile, variable=amount, size=17, bold=True, color=C[ink], bg=C[fill],
+                       anchor='center').pack(fill='x', pady=(5, 0))
+            self.label(tile, title, size=9, color=C[ink], bg=C[fill], anchor='center').pack(
+                fill='x', pady=(0, 6))
+
+        self.batch_bar = ttk.Progressbar(content, style='Mobility.Horizontal.TProgressbar', maximum=100)
+        self.batch_bar.pack(fill='x', pady=(SPACE_MD, 4))
+        self.batch_status = tk.StringVar(self.root, 'Aguardando planilha')
+        self.label(content, variable=self.batch_status, size=9, color=C['muted'],
+                   wraplength=252).pack(anchor='w')
+
+        self.activity = tk.Frame(content, bg=C['surface'])
+        tk.Frame(self.activity, bg=C['border'], height=1).pack(fill='x', pady=(SPACE_MD, SPACE_SM))
+        self.label(self.activity, 'Últimos registros', size=11, bold=True).pack(anchor='w')
+        self.activity_labels = []
+        for _ in range(3):
+            label = self.label(self.activity, size=9, color=C['muted'], wraplength=250)
+            label.pack(fill='x', pady=(5, 0))
+            self.activity_labels.append(label)
+        self.activity_labels[0].configure(text='A atividade do lote aparece aqui.')
+
+    def layout_sidebar(self, event=None):
+        width = self.page_shell.winfo_width()
+        height = self.page_shell.winfo_height()
+        if self.current_page in self.page_order and width >= 952:
+            self.batch_sidebar.grid(row=0, column=1, sticky='ns', padx=(SPACE_MD, 0))
+        else:
+            self.batch_sidebar.grid_remove()
+        if height >= 325:
+            self.activity.pack(fill='x')
+        else:
+            self.activity.pack_forget()
+        if self.current_page == 'Cadastro':
+            self.layout_review(height)
+
+    def layout_review(self, height):
+        if self.reviewing:
+            if height < 350:
+                self.live_card.pack_forget()
+            elif not self.live_card.winfo_manager():
+                self.live_card.pack(fill='x', before=self.review_panel)
+            if not self.review_panel.winfo_manager():
+                self.review_panel.pack(fill='both', expand=True, pady=(SPACE_SM, 0))
+        else:
+            self.review_panel.pack_forget()
+            self.live_card.pack(fill='x')
+
+    def record_activity(self, message):
+        self.recent_events.insert(0, '{}   {}'.format(time.strftime('%H:%M'), message))
+        del self.recent_events[len(self.activity_labels):]
+        for index, label in enumerate(self.activity_labels):
+            label.configure(text=self.recent_events[index] if index < len(self.recent_events) else '')
+
+    def return_to_batch(self):
+        if self.start.instate(['disabled']):
+            self.view_results()
+        else:
+            self.show_page('Conferência', self.start)
 
     def switch_workspace(self, tab):
         if self.running and tab not in ('Cadastro', 'Resultados'):
@@ -2913,6 +3076,7 @@ class CadastroWindow:
             self.root.after_cancel(self.progress_animation)
             self.progress_animation = None
             self.bar['value'] = self.progress_target
+            self.batch_bar['value'] = self.progress_target
         self.feedback('Preferências salvas.', 'success')
 
     def reset_profile(self):
@@ -2942,23 +3106,34 @@ class CadastroWindow:
 
     def make_table(self, parent, result):
         frame = self.card(parent)
-        frame.pack(fill='both', expand=True)
+        if result:
+            frame.pack(fill='both', expand=True)
+        else:
+            self.check_frame = frame
         inset = tk.Frame(frame, bg=C['surface'])
         inset.pack(fill='both', expand=True, padx=10, pady=10)
         inset.columnconfigure(0, weight=1)
         inset.rowconfigure(0, weight=1)
         fields = (('etapa', 'linha', 'codigo_barras', 'descricao', 'motivo') if result else
                   ('linha', 'confirmado') + tuple(FIELDS))
+        display = (fields if result else
+                   ('linha', 'descricao', 'codigo_barras', 'grupo', 'ncm', 'venda',
+                    'confirmado', 'quantidade', 'compra'))
         table = ttk.Treeview(inset, columns=fields, show='headings', height=5,
-                             selectmode='browse', style='Mobility.Treeview')
-        labels = {'etapa': ('Status', 170), 'linha': ('Linha', 50),
-                  'confirmado': ('Status no app', 135), 'motivo': ('Resultado / motivo', 260)}
+                             displaycolumns=display, selectmode='browse', style='Mobility.Treeview')
+        labels = {'etapa': ('Status', 145), 'linha': ('#', 35),
+                  'confirmado': ('Status', 114), 'motivo': ('Resultado / motivo', 260)}
         labels.update({key: (label.replace(' *', ''), max(100, min(245, width * 6)))
                        for key, (label, width) in FIELDS.items()})
+        labels.update({'descricao': ('Descrição', 184), 'codigo_barras': ('Código de barras', 137),
+                       'grupo': ('Grupo', 105), 'ncm': ('NCM', 81), 'venda': ('Preço de venda', 107),
+                       'quantidade': ('Qtd. comprada', 105), 'compra': ('Custo com impostos', 145)})
         for key in fields:
             title, width = labels[key]
             table.heading(key, text=title)
-            table.column(key, width=width, minwidth=45, stretch=(key == 'motivo'))
+            anchor = 'center' if key == 'linha' else 'e' if key in ('venda', 'compra', 'quantidade') else 'w'
+            table.column(key, width=width, minwidth=min(45, width), anchor=anchor,
+                         stretch=(key == ('motivo' if result else 'descricao')))
         vertical = ttk.Scrollbar(inset, orient='vertical', command=table.yview)
         horizontal = ttk.Scrollbar(inset, orient='horizontal', command=table.xview)
         table.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
@@ -2967,8 +3142,11 @@ class CadastroWindow:
         horizontal.grid(row=1, column=0, sticky='ew')
         table.tag_configure('success', background=C['green_bg'], foreground=C['success'])
         table.tag_configure('uncertain', background=C['amber_bg'], foreground=C['amber'])
+        table.tag_configure('review', background=C['amber_bg'], foreground=C['amber'])
+        table.tag_configure('active', background=C['blue_bg'], foreground=C['selected_ink'])
+        table.tag_configure('failure', background=C['red_bg'], foreground=C['danger'])
+        table.tag_configure('alternate', background=C['nav'])
         if result:
-            table.tag_configure('failure', background=C['red_bg'], foreground=C['danger'])
             table.bind('<<TreeviewSelect>>', self.show_row_detail)
         return table
 
@@ -3026,13 +3204,27 @@ class CadastroWindow:
         else: opts['text']=text
         return tk.Label(parent,**opts)
 
-    def button(self, parent, text, command, primary=False, tone='neutral', background=None):
+    def icon(self, name, color='accent', size=18):
+        key = (name, color, size)
+        if key not in self.icons:
+            self.icons[key] = line_icon(self.root, ICON_PATHS[name], C[color], size)
+        return self.icons[key]
+
+    def icon_title(self, parent, icon, title):
+        return self.label(parent, '  ' + title, size=13, bold=True, image=self.icon(icon), compound='left')
+
+    def button(self, parent, text, command, primary=False, tone='neutral', background=None, icon=None):
         tone = 'primary' if primary else tone
         background = background or C['surface']
         name = '{}{}.Mobility.TButton'.format(tone, background[1:])
         if name not in self.button_images:
             self.style_control(name, tone, background)
-        return ttk.Button(parent, text=text, command=command, style=name, takefocus=True)
+        button = ttk.Button(parent, text=text, command=command, style=name, takefocus=True)
+        if icon:
+            ink = {'primary': 'accent_ink', 'neutral': 'accent', 'danger': 'danger'}[tone]
+            button.configure(text=' ' + text, compound='left',
+                             image=(self.icon(icon, ink), 'disabled', self.icon(icon, 'muted')))
+        return button
 
     def card(self, parent):
         return Panel(parent, C['surface'], C['border'], C['bg'])
@@ -3070,9 +3262,10 @@ class CadastroWindow:
         if 'clam' in self.style.theme_names():
             self.style.theme_use('clam')
         self.button_images = {}
+        self.icons = {}
         self.style_control('Segment.Mobility.TRadiobutton', 'neutral', C['nav'])
         self.style.configure('Mobility.Treeview', font=(self.body_font,10), rowheight=29, background=C['surface'], fieldbackground=C['surface'], foreground=C['text'], borderwidth=0)
-        self.style.configure('Mobility.Treeview.Heading', font=(self.body_font,9,'bold'), background=C['raised'], foreground=C['muted'], padding=6, relief='flat')
+        self.style.configure('Mobility.Treeview.Heading', font=(self.body_font,9,'bold'), background=C['blue_bg'], foreground=C['text'], padding=6, relief='flat')
         self.style.map('Mobility.Treeview', background=[('selected',C['selected'])], foreground=[('selected',C['selected_ink'])])
         self.style.configure('Mobility.Horizontal.TProgressbar', background=C['accent'], troughcolor=C['raised'], bordercolor=C['raised'], lightcolor=C['accent'], darkcolor=C['accent'], thickness=9)
         for control in ('TEntry', 'TCombobox', 'TCheckbutton'):
@@ -3096,8 +3289,11 @@ class CadastroWindow:
             elapsed = (time.monotonic() - began) / MOTION_FAST
             if elapsed >= 1 or not self.motion_enabled():
                 self.bar['value'] = target
+                self.batch_bar['value'] = target
                 return
-            self.bar['value'] = start + (target - start) * motion_ease_enter(elapsed)
+            value = start + (target - start) * motion_ease_enter(elapsed)
+            self.bar['value'] = value
+            self.batch_bar['value'] = value
             self.progress_animation = self.root.after(16, frame)
 
         frame()
@@ -3128,6 +3324,16 @@ class CadastroWindow:
         self.update_progress(100.0 * saved / total if total else 0)
         for metric, value in zip(self.metrics, (saved, pending, failed, uncertain)):
             metric.set(str(value))
+        waiting = pending + states.count('active') + states.count('review')
+        for metric, value in zip(self.batch_metrics, (waiting, saved, failed)):
+            metric.set(str(value))
+        if total:
+            message = '{}% gravado ({} de {})'.format(round(100.0 * saved / total), saved, total)
+            if uncertain:
+                message += '  ·  {} a conferir'.format(uncertain)
+            self.batch_status.set(message)
+        else:
+            self.batch_status.set('Aguardando planilha')
 
     def set_row(self, line, state, label, message=None):
         iid = str(line)
@@ -3135,9 +3341,10 @@ class CadastroWindow:
             self.states[line] = state
             self.table.set(iid, 'etapa', label)
             self.table.set(iid, 'motivo', message or label)
-            self.table.item(iid, tags=(state,))
+            tags = (state, 'alternate') if state == 'pending' and line % 2 else (state,)
+            self.table.item(iid, tags=tags)
             self.check_table.set(iid, 'confirmado', label)
-            self.check_table.item(iid, tags=(state,))
+            self.check_table.item(iid, tags=tags)
             self.row_details[line] = 'Linha {} · {}'.format(line, message or label)
             if iid in self.table.selection():
                 self.show_row_detail()
@@ -3215,16 +3422,22 @@ class CadastroWindow:
         self.items_by_line = dict(batch)
         self.states = {}
         self.row_details = {}
+        self.recent_events[:] = []
+        self.record_activity('Planilha validada · {} produtos'.format(len(batch)))
+        self.sheet_path.set('{}  ·  {} produtos'.format(path.name, len(batch)))
+        self.sheet_continue.pack(side='right')
         self.result_detail.set('')
         for table in (self.check_table, self.table):
             children = table.get_children()
             if children:
                 table.delete(*children)
         for line, item in batch:
+            tags = ('alternate',) if line % 2 else ()
             self.check_table.insert('', 'end', iid=str(line),
-                                    values=(line, 'Pendente') + tuple(item.values()))
+                                    values=(line, 'Pendente') + tuple(item.values()), tags=tags)
             self.table.insert('', 'end', iid=str(line),
-                              values=('Pendente', line, item['codigo_barras'], item['descricao'], 'Aguardando cadastro'))
+                              values=('Pendente', line, item['codigo_barras'], item['descricao'], 'Aguardando cadastro'),
+                              tags=tags)
             self.states[line] = 'pending'
         self.counts()
         info = '{}  ·  {} produto(s)'.format(self.excel.name, len(batch))
@@ -3351,6 +3564,7 @@ class CadastroWindow:
         self.resolve_button.configure(state='disabled')
         self.current_item.set('Aguardando primeiro produto')
         self.live_stage.set('Conferindo os dados da planilha.')
+        self.record_activity('Gravação iniciada · {} pendentes'.format(pending))
         self.show_page('Cadastro', self.stop)
         self.feedback(self.live_stage.get())
         Thread(target=self.work, args=(config, bool(logs), automatic, resume), daemon=True).start()
@@ -3424,7 +3638,7 @@ class CadastroWindow:
                     self.review_box.delete('1.0', 'end')
                     self.review_box.insert('1.0', message)
                     self.review_box.configure(state='disabled')
-                    self.review_panel.pack(fill='both', expand=True, pady=(SPACE_MD, 0))
+                    self.layout_review(self.page_shell.winfo_height())
                     self.root.lift()
                     if self.current_page == 'Cadastro':
                         self.review_approve.focus_set()
@@ -3457,6 +3671,7 @@ class CadastroWindow:
             'line_review_stop': ('cancelled', 'Interrompido', 'warning'),
         }[event]
         self.set_row(line, state, label, message)
+        self.record_activity('Linha {} · {}'.format(line, label))
         self.active_line = None
         self.feedback('Linha {} · {}'.format(line, message), severity)
 
@@ -3465,7 +3680,7 @@ class CadastroWindow:
         for tab in ('Etiquetas', 'Configurações'):
             self.tab_controls[tab].state(['!disabled'])
         self.reviewing = False
-        self.review_panel.pack_forget()
+        self.layout_review(self.page_shell.winfo_height())
         self.stop.configure(state='disabled')
         for control in self.mode_buttons:
             control.state(['!disabled'])
@@ -3499,7 +3714,7 @@ class CadastroWindow:
         self.stop_event.set()
         if self.reviewing:
             self.reviewing = False
-            self.review_panel.pack_forget()
+            self.layout_review(self.page_shell.winfo_height())
         self.stop.configure(state='disabled')
         self.live_stage.set(STOPPING)
         self.feedback(STOPPING, 'warning')
@@ -3507,7 +3722,7 @@ class CadastroWindow:
     def answer(self):
         if self.reviewing and self.review_checked.get():
             self.reviewing = False
-            self.review_panel.pack_forget()
+            self.layout_review(self.page_shell.winfo_height())
             self.live_stage.set('Confirmação recebida. Verificando o Mobility.')
             self.stop.focus_set()
             self.decision.put(True)
