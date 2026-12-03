@@ -1,4 +1,4 @@
-# Versão 5.0.5
+# Versão 5.0.6
 """SilviaStore - Cadastro no Mobility, adaptado para Python 3.4.4 (32 bits).
 Dependencias: openpyxl 2.5.14, jdcal 1.4.1, et_xmlfile 1.0.1,
 pywinauto 0.6.8, six 1.12.0, comtypes 1.1.7 e pywin32 221 (32 bits).
@@ -33,6 +33,7 @@ from threading import Event, Thread
 
 try:
     from openpyxl import Workbook, load_workbook
+    from openpyxl.comments import Comment
     from openpyxl.utils import get_column_letter
     from openpyxl.worksheet.table import Table, TableStyleInfo
 except ImportError as error:
@@ -132,13 +133,14 @@ def search_key(value):
     return ascii_text.lower()
 
 
-def template(path, rows=(), reference=None, validate=False):
+def template(path, rows=(), reference=None, validate=False, report_notes=None, before_rows=()):
     if EXCEL_ERROR is not None:
         raise RuntimeError('Dependencia Excel indisponivel: ' + EXCEL_ERROR)
     book = Workbook()
     sheet = book.active
     sheet.title = 'Produtos'
-    sheet.append(HEADERS)
+    headers = HEADERS if report_notes is None else HEADERS + (STATUS_HEADER, 'Estoque no Mobility', 'Reversão')
+    sheet.append(headers)
     sheet.freeze_panes = 'A2'
     last_row = max(101, len(rows) + 1)
     for row in rows:
@@ -157,10 +159,35 @@ def template(path, rows=(), reference=None, validate=False):
         for row in range(2, last_row + 1):
             cell = sheet.cell(row, index)
             cell.number_format = column.number_format
+    if report_notes is not None:
+        sheet.column_dimensions['H'].width = 27
+        sheet.column_dimensions['I'].width = 23
+        sheet.column_dimensions['J'].width = 24
+        for row, note in enumerate(report_notes, 2):
+            if note:
+                sheet.cell(row, len(FIELDS) + 1).comment = Comment(note, 'SilviaStore')
+            quantity = sheet.cell(row, 3)
+            if isinstance(quantity.value, Decimal) and quantity.value % 1:
+                quantity.number_format = '0.#########'
     table = Table(displayName='CadastroProdutos',
-                  ref='A1:{}{}'.format(get_column_letter(len(FIELDS)), last_row))
+                  ref='A1:{}{}'.format(get_column_letter(len(headers)), last_row))
     table.tableStyleInfo = TableStyleInfo(name='TableStyleMedium2', showRowStripes=True)
     sheet.add_table(table)
+    if report_notes is not None:
+        previous = book.copy_worksheet(sheet)
+        previous.title = 'Dados anteriores'
+        previous.freeze_panes = 'A2'
+        previous['H1'] = 'Situação antes do lote'
+        for row, values in enumerate(before_rows, 2):
+            for column, value in enumerate(values, 1):
+                cell = previous.cell(row, column)
+                cell.value = value
+                cell.comment = None
+                if isinstance(value, str):
+                    cell.data_type = 's'
+        previous_table = Table(displayName='DadosAnteriores', ref=table.ref)
+        previous_table.tableStyleInfo = TableStyleInfo(name='TableStyleMedium2', showRowStripes=True)
+        previous.add_table(previous_table)
     if validate:
         scan_batch(book)
     ncm = book.create_sheet('Referência NCM')
@@ -427,14 +454,14 @@ def file_lock(path, busy_message):
         yield
 
 
-def batch_history(log, batch, reasons=None):
+def batch_history(log, batch, reasons=None, events=None):
     if not log.is_file():
         return {}
     expected = {item['codigo_barras'] for _, item in batch}
     states = {}
     allowed = {'em_andamento', 'em_revisao', 'confirmacao_automatica_iniciada',
                'confirmacao_manual_iniciada', 'gravacao_a_conferir', 'interrompido_pelo_operador', 'interrompido',
-               'liberado_para_retomar', 'confirmado'}
+               'liberado_para_retomar', 'confirmado', 'revertendo', 'revertido'}
     try:
         with log.open('r', encoding='utf-8') as source:
             for line in source:
@@ -447,6 +474,8 @@ def batch_history(log, batch, reasons=None):
                 states[code] = status
                 if reasons is not None:
                     reasons[code] = event.get('motivo')
+                if events is not None:
+                    events[code] = event
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise ValueError('O histórico do lote precisa ser conferido antes de continuar.') from error
     return states
@@ -459,7 +488,7 @@ UNCERTAIN = {'em_revisao', 'confirmacao_automatica_iniciada',
 def effective_mark(batch, history, line, item):
     local = history.get(item['codigo_barras'])
     excel = batch.marks[line]
-    if local == 'confirmado':
+    if local in ('confirmado', 'revertido', 'revertendo'):
         return CONFIRMED
     if local in UNCERTAIN:
         return CHECK_SAVE
@@ -471,6 +500,121 @@ def effective_mark(batch, history, line, item):
     return PENDING
 
 
+def export_batch_report(batch, reference=None):
+    log = batch_log(batch)
+    target = log.with_suffix('.xlsx')
+    rows, notes, before_rows = [], [], []
+    with batch_lock(log):
+        events = {}
+        history = batch_history(log, batch, events=events)
+        for line, original in batch:
+            code = original['codigo_barras']
+            mark = effective_mark(batch, history, line, original)
+            event = events.get(code, {})
+            item = dict(original)
+            note = event.get('motivo') or ''
+            snapshot = event.get('dados_anteriores') or {}
+            before_stock = snapshot.get('estoque', event.get('estoque_anterior'))
+            before_status = 'Leitura indisponível'
+            if snapshot:
+                before_status = 'Já cadastrado' if snapshot['existe'] else 'Ainda não cadastrado'
+            before_rows.append((code, snapshot.get('descricao'), None, snapshot.get('grupo'),
+                                number(snapshot['compra']) if snapshot.get('compra') else None,
+                                number(snapshot['venda']) if snapshot.get('venda') else None,
+                                snapshot.get('ncm'), before_status,
+                                number(before_stock) if before_stock else None, None))
+            if event.get('status') in ('confirmado', 'revertendo', 'revertido'):
+                for field, key in (('descricao', 'descricao_etiqueta'), ('grupo', 'codigo_grupo'),
+                                   ('ncm', 'ncm'), ('compra', 'compra'), ('venda', 'venda'),
+                                   ('quantidade', 'quantidade_apurada')):
+                    if key in event:
+                        item[field] = event[key]
+                if 'quantidade_apurada' in event and item['quantidade'] is None:
+                    note = note or 'Quantidade não apurada porque o saldo anterior estava indisponível.'
+                if event.get('verificacao') == 'releitura':
+                    note = note or 'Gravação conferida no Mobility. Estoque final: {}.'.format(
+                        event.get('estoque_enviado', 'não disponível'))
+            elif mark == CONFIRMED:
+                note = 'Confirmação herdada do Excel. Valores mantidos da planilha de origem.'
+            if 'descricao_etiqueta' not in event and mark == CONFIRMED and event.get('status') == 'confirmado':
+                note = ('{}\nCampos sem releitura mantidos da planilha de origem.'.format(note)).strip()
+            for field in ('quantidade', 'compra', 'venda'):
+                if item[field] is not None:
+                    item[field] = number(str(item[field]))
+            rollback_status = event.get('status')
+            if rollback_status in ('revertendo', 'revertido'):
+                note = '{}\n{}'.format(note, event.get('motivo_reversao', '')).strip()
+            saved_stock = event.get('estoque_enviado')
+            rows.append(tuple(item[field] for field in FIELDS) +
+                        (mark, number(saved_stock) if saved_stock else None,
+                         {'revertido': 'Revertido', 'revertendo': 'A conferir'}.get(rollback_status)))
+            notes.append(note)
+        with tempfile.TemporaryDirectory(dir=str(target.parent)) as directory:
+            draft = Path(directory) / 'relatorio.xlsx'
+            template(draft, rows, reference=reference, report_notes=notes, before_rows=before_rows)
+            os.replace(str(draft), str(target))
+    return target
+
+
+ROLLBACK_FIELDS = {'descricao': 'descricao_etiqueta', 'estoque': 'estoque_enviado',
+                   'grupo': 'codigo_grupo', 'compra': 'compra', 'venda': 'venda', 'ncm': 'ncm'}
+
+
+def revert_batch(batch, config, stop_event):
+    log = batch_log(batch)
+    with batch_lock(log):
+        events = {}
+        history = batch_history(log, batch, events=events)
+        if any(effective_mark(batch, history, line, item) == CHECK_SAVE for line, item in batch):
+            raise ValueError('Confira as gravações pendentes antes de reverter o lote.')
+        candidates = [(line, item) for line, item in reversed(batch)
+                      if history.get(item['codigo_barras']) in ('confirmado', 'revertendo')]
+        if not candidates:
+            return 0, []
+        profile = Profile(config)
+
+        def check_stop():
+            if stop_event.is_set():
+                raise BatchStopped('Reversão interrompida. Confira a ficha aberta no Mobility.')
+
+        profile.check_stop = check_stop
+        check_stop()
+        app = connect(profile.executable)
+        reverted, pending = 0, []
+        with log.open('a', encoding='utf-8') as journal:
+            for line, item in candidates:
+                if stop_event.is_set():
+                    pending.append('Reversão interrompida.')
+                    break
+                code = item['codigo_barras']
+                event = events[code]
+                before = event.get('dados_anteriores')
+                if not before or (before['existe'] and not all(key in event for key in ROLLBACK_FIELDS.values())):
+                    pending.append('Linha {}: dados anteriores incompletos.'.format(line))
+                    continue
+                after = {field: event.get(key) for field, key in ROLLBACK_FIELDS.items()}
+                details = {key: value for key, value in event.items()
+                           if key not in ('linha', 'codigo_barras', 'status', 'motivo_reversao')}
+
+                def before_change():
+                    record(journal, line, item, 'revertendo',
+                           motivo_reversao='Aguardando verificação da reversão no Mobility.', **details)
+
+                try:
+                    reason = profile.restore_product(app, code, before, after, before_change)
+                except Exception as error:
+                    pending.append('Linha {}: {}'.format(line, error))
+                    break
+                if reason:
+                    record(journal, line, item, 'revertendo', motivo_reversao=reason, **details)
+                    pending.append('Linha {}: {}'.format(line, reason))
+                else:
+                    record(journal, line, item, 'revertido',
+                           motivo_reversao='Reversão verificada no Mobility.', **details)
+                    reverted += 1
+        return reverted, pending
+
+
 def batch_lock(log):
     os.makedirs(str(log.parent), exist_ok=True)
     return file_lock(log.parent / 'cadastro.lock', 'Já há um lote do Mobility em execução neste usuário.')
@@ -479,12 +623,14 @@ def batch_lock(log):
 def resolve_uncertain(batch, line, item, saved):
     log = batch_log(batch)
     with batch_lock(log):
-        history = batch_history(log, batch)
+        events = {}
+        history = batch_history(log, batch, events=events)
         if effective_mark(batch, history, line, item) != CHECK_SAVE:
             raise ValueError('A linha não está mais a conferir. Atualize os resultados.')
+        previous = events.get(item['codigo_barras'], {}).get('dados_anteriores')
         with log.open('a', encoding='utf-8') as journal:
             record(journal, line, item, 'confirmado' if saved else 'liberado_para_retomar',
-                   motivo=('Gravação confirmada pelo operador no Mobility.' if saved else
+                   dados_anteriores=previous, motivo=('Gravação confirmada pelo operador no Mobility.' if saved else
                            'Operador verificou no Mobility que a entrada não foi gravada.'))
 
 
@@ -510,6 +656,8 @@ def run_batch(excel, batch, profile_path, review, report, notify=None,
             raise ValueError('Os dados do Excel mudaram. Abra novamente a planilha.')
         history = batch_history(log, batch)
         marks = [effective_mark(batch, history, line, item) for line, item in batch]
+        if any(status in ('revertendo', 'revertido') for status in history.values()):
+            raise ValueError('Este lote entrou em reversão. Use o relatório Excel para conferir o resultado.')
         if CHECK_SAVE in marks:
             raise ValueError('Há linhas a conferir. Verifique a gravação no Mobility e registre o resultado no app.')
         if history and not resume and PENDING in marks:
@@ -563,21 +711,19 @@ def run_pending(batch, profile_path, review, report, notify,
                 nonlocal confirmation_pending
                 confirmation_pending = True
                 record(journal, line, item, 'confirmacao_automatica_iniciada' if automatic
-                       else 'confirmacao_manual_iniciada')
+                       else 'confirmacao_manual_iniciada',
+                       dados_anteriores=correction.get('dados_anteriores'))
 
             record(journal, line, item, 'em_andamento')
             if notify is not None:
                 notify('line_start', line, 'Linha iniciada')
             confirmation_pending = False
-            correction = {} if automatic and recover is not None else None
+            correction = {}
             try:
-                if correction is None:
-                    form, result = profile.prepare(app, item, stage)
-                else:
-                    form, result = profile.prepare(app, item, stage, correction)
+                form, result = profile.prepare(app, item, stage, correction)
                 if automatic:
                     check_stop()
-                    if correction is not None and pause_event is not None and pause_event.is_set():
+                    if pause_event is not None and pause_event.is_set():
                         raise CorrectionRequested('Pausa solicitada antes de gravar este produto.')
                     stage('Gravando e conferindo no Mobility')
                     profile.confirm(app, form, item['codigo_barras'], before_confirm)
@@ -589,7 +735,8 @@ def run_pending(batch, profile_path, review, report, notify,
                               else 'Aguardando revisão manual no Mobility')
                         check_stop()
                         confirmation_pending = True
-                        record(journal, line, item, 'em_revisao')
+                        record(journal, line, item, 'em_revisao',
+                               dados_anteriores=correction.get('dados_anteriores'))
                         if not review(item, result):
                             raise BatchStopped('Revisão interrompida. Confira a edição no Mobility.')
                     if confirm_from_program:
@@ -608,7 +755,8 @@ def run_pending(batch, profile_path, review, report, notify,
                 else:
                     status, event = 'interrompido_pelo_operador', 'line_review_stop'
                     message = str(error)
-                record(journal, line, item, status, motivo=str(error))
+                record(journal, line, item, status, motivo=str(error),
+                       dados_anteriores=correction.get('dados_anteriores'))
                 if notify is not None:
                     notify(event, line, message)
                 else:
@@ -618,7 +766,8 @@ def run_pending(batch, profile_path, review, report, notify,
                 uncertain = confirmation_pending or isinstance(error, ConfirmationPending)
                 can_recover = recover is not None and (stop_event is None or not stop_event.is_set())
                 status = 'gravacao_a_conferir' if uncertain or can_recover else 'interrompido'
-                record(journal, line, item, status, motivo=str(error))
+                record(journal, line, item, status, motivo=str(error),
+                       dados_anteriores=correction.get('dados_anteriores'))
                 if not isinstance(error, CorrectionRequested):
                     save_error(traceback.format_exc())
                 if not can_recover:
@@ -644,12 +793,8 @@ def run_pending(batch, profile_path, review, report, notify,
                         if form.exists(timeout=0) and form.is_visible():
                             raise ValueError('Feche a ficha do produto e volte à busca.')
                         check_stop()
-                        if correction is not None:
-                            stage('Relendo os dados gravados no Mobility')
-                            result = profile.read_corrected(app, item['codigo_barras'], correction)
-                        else:
-                            result = {'verificacao': 'confirmacao_do_operador',
-                                      'motivo': 'Gravação confirmada pelo operador após resolução manual.'}
+                        stage('Relendo os dados gravados no Mobility')
+                        result = profile.read_corrected(app, item['codigo_barras'], correction)
                     except BatchStopped:
                         break
                     except Exception as readiness_error:
@@ -662,6 +807,7 @@ def run_pending(batch, profile_path, review, report, notify,
                     if notify is not None:
                         notify('line_uncertain', line, 'Confira a gravação no Mobility antes de repetir.')
                     return confirmed, log, False
+            result['dados_anteriores'] = correction.get('dados_anteriores')
             record(journal, line, item, 'confirmado', **result)
             confirmed += 1
             message = result.get('motivo', 'Conferido no Mobility')
@@ -720,7 +866,11 @@ def cli():
         count, log, completed = run_batch(args.excel, batch, args.perfil, review,
                                           lambda line, message: print('Linha {}: {}'.format(line, message), flush=True),
                                           resume=args.retomar)
-        print('{} produto(s) confirmado(s). Relatório: {}'.format(count, log.resolve()))
+        print('{} produto(s) confirmado(s). Log: {}'.format(count, log.resolve()))
+        try:
+            print('Relatório Excel: {}'.format(export_batch_report(batch).resolve()))
+        except Exception as error:
+            print('Não foi possível gerar o relatório Excel: {}'.format(error), file=sys.stderr)
         if not completed:
             sys.exit(1)
 
@@ -1136,6 +1286,8 @@ class Profile:
         if correction is not None:
             correction['tipo'] = 'novo' if is_new else 'existente'
             correction['estoque_anterior'] = '0' if is_new else None
+            if is_new:
+                correction['dados_anteriores'] = {'existe': False}
         if is_new:
             if not self.allow_new:
                 raise ValueError('Produto inexistente. Neste primeiro teste, clique Nao no Mobility e use um produto existente.')
@@ -1160,6 +1312,7 @@ class Profile:
             if correction is not None:
                 number(current)
                 correction['estoque_anterior'] = current
+                correction['dados_anteriores'] = self.read_snapshot(form, item['codigo_barras'])
         description = self.write(form,'descricao',item['descricao']) if is_new else self.field(form,'descricao',False).window_text().strip()
         if not description:
             raise ValueError('Descricao vazia. Confira o produto.')
@@ -1266,53 +1419,133 @@ class Profile:
         form.wait('ready', timeout=5)
         self.tab(form, 'cadastro')
         self.verify(form, 'codigo_atual', item['codigo_barras'])
-        self.verify(form, 'estoque', result['estoque_enviado'])
+        saved_stock = self.verify(form, 'estoque', result['estoque_enviado'])
         is_new = result['tipo'] == 'novo'
         if is_new:
-            self.verify(form, 'descricao', item['descricao'])
+            description = self.verify(form, 'descricao', item['descricao'])
             self.verify_group(form, result)
+            group = result['codigo_grupo']
+        else:
+            description = self.field(form, 'descricao', False).window_text().strip()
+            group = self.field(form, 'grupo', False).window_text().strip()
         self.tab(form, 'custos')
-        self.verify(form, 'compra', item['compra'])
-        self.verify(form, 'venda', item['venda'])
-        if is_new:
-            self.verify(form, 'ncm', item['ncm'])
+        cost = self.verify(form, 'compra', item['compra'])
+        sale = self.verify(form, 'venda', item['venda'])
+        ncm = (self.verify(form, 'ncm', item['ncm']) if is_new else
+               self.field(form, 'ncm', False).window_text().strip())
         self.tab(form, 'cadastro')
         self.click_form_button(app, form, 'Cancelar', item['codigo_barras'])
+        result.update(descricao_etiqueta=description, codigo_grupo=group, ncm=ncm,
+                      compra=cost, venda=sale, quantidade_apurada=item['quantidade'],
+                      estoque_enviado=saved_stock)
 
+
+    def read_snapshot(self, form, code):
+        self.tab(form, 'cadastro')
+        self.verify(form, 'codigo_atual', code)
+        fields = ('descricao', 'estoque', 'grupo', 'compra', 'venda', 'ncm')
+        snapshot = {'existe': True}
+        for field in fields:
+            if field == 'compra':
+                self.tab(form, 'custos')
+            snapshot[field] = self.field(form, field, False).window_text().strip()
+        self.tab(form, 'cadastro')
+        self.verify(form, 'codigo_atual', code)
+        return snapshot
+
+    @staticmethod
+    def snapshot_matches(current, expected):
+        for field in ROLLBACK_FIELDS:
+            left, right = current[field], expected[field]
+            if left and right and field in ('estoque', 'compra', 'venda'):
+                if number(left) != number(right):
+                    return False
+            elif left and right and field == 'grupo' and left.isdigit() and right.isdigit():
+                if int(left) != int(right):
+                    return False
+            elif left != right:
+                return False
+        return True
+
+    def restore_product(self, app, code, before, after, before_change):
+        form = self.window(app, 'formulario')
+        if form.exists(timeout=0) and form.is_visible():
+            raise ValueError('Feche a ficha aberta e volte à busca de produtos.')
+        dialog = self.search(app, code)
+        if dialog is not None:
+            buttons = [control for control in dialog.descendants()
+                       if control.class_name() == 'Button' and control.control_id() == 7
+                       and search_key(control.window_text().replace('&', '').strip()) == 'nao'
+                       and control.is_visible() and control.is_enabled()]
+            if len(buttons) != 1:
+                raise ValueError('Feche o aviso de produto inexistente no Mobility.')
+            self.check_stop()
+            buttons[0].click()
+            self.check_start(app)
+            return 'O cadastro anterior não foi localizado.' if before['existe'] else None
+
+        form.wait('ready', timeout=5)
+        current = self.read_snapshot(form, code)
+        if not before['existe']:
+            reason = 'Produto novo. Confira vínculos e desfaça o cadastro no Mobility, se aplicável.'
+        elif self.snapshot_matches(current, before):
+            reason = None
+        elif not self.snapshot_matches(current, after):
+            reason = 'A ficha atual diverge do fim do lote. Confira a reversão no Mobility.'
+        elif any(before[field] != after[field] for field in ('descricao', 'grupo', 'ncm')):
+            reason = 'Descrição, grupo ou NCM mudou. Restaure os dados anteriores no Mobility.'
+        elif not all(before[field] for field in ('estoque', 'compra', 'venda')):
+            reason = 'Há campos anteriores em branco. Restaure a ficha no Mobility.'
+        else:
+            values = {field: format(number(before[field]), 'f').replace('.', ',')
+                      for field in ('estoque', 'compra', 'venda')}
+            self.write(form, 'estoque', values['estoque'])
+            self.tab(form, 'custos')
+            self.write(form, 'compra', values['compra'], verify_immediately=False)
+            self.focus(form, 'venda')
+            self.write(form, 'venda', values['venda'], verify_immediately=False)
+            self.focus(form, 'compra')
+            if not self.snapshot_matches(self.read_snapshot(form, code), before):
+                raise ValueError('Os campos restaurados divergiram antes de gravar.')
+            self.confirm(app, form, code, before_change)
+            if self.search(app, code) is not None:
+                raise ValueError('Produto não localizado após reverter.')
+            form.wait('ready', timeout=5)
+            saved = self.read_snapshot(form, code)
+            self.click_form_button(app, form, 'Cancelar', code)
+            if not self.snapshot_matches(saved, before):
+                raise ValueError('A releitura não confirmou a reversão.')
+            return None
+        self.click_form_button(app, form, 'Cancelar', code)
+        return reason
 
     def read_corrected(self, app, code, correction):
         if self.search(app, code) is not None:
             raise ValueError('Produto não localizado. Feche o aviso e confira se a gravação foi concluída.')
         form = self.window(app, 'formulario')
         form.wait('ready', timeout=5)
-        self.tab(form, 'cadastro')
-        self.verify(form, 'codigo_atual', code)
-        description = self.field(form, 'descricao', False).window_text().strip()
-        stock = self.field(form, 'estoque', False).window_text().strip()
-        group = self.field(form, 'grupo', False).window_text().strip()
-        self.tab(form, 'custos')
-        cost, sale = (format(number(self.field(form, field, False).window_text()), 'f').replace('.', ',')
-                      for field in ('compra', 'venda'))
-        ncm = self.field(form, 'ncm', False).window_text().strip()
-        self.tab(form, 'cadastro')
+        saved = self.read_snapshot(form, code)
         self.click_form_button(app, form, 'Cancelar', code)
 
         previous = correction.get('estoque_anterior')
-        current_stock = number(stock)
+        current_stock = number(saved['estoque'])
         quantity = current_stock - number(previous) if previous else None
-        if not description:
+        if not saved['descricao']:
             raise ValueError('A descrição gravada está vazia. Confira a ficha do produto.')
         if quantity is not None and quantity <= 0:
             raise ValueError('O estoque gravado não aumentou em relação ao saldo anterior. Confira a entrada.')
         received = format(quantity, 'f').replace('.', ',') if quantity is not None else None
+        cost, sale = (format(number(saved[field]), 'f').replace('.', ',') for field in ('compra', 'venda'))
         details = ('Dados relidos no Mobility\n{}\nEstoque gravado: {}\n'
                    'Quantidade apurada pela variação de estoque: {}\nCusto: R$ {} · Venda: R$ {}\n'
-                   'Grupo: {} · NCM: {}').format(description, stock, received or 'saldo anterior indisponível',
-                                                 cost, sale, group or '—', ncm or '—')
+                   'Grupo: {} · NCM: {}').format(saved['descricao'], saved['estoque'],
+                                                received or 'saldo anterior indisponível',
+                                                cost, sale, saved['grupo'] or '—', saved['ncm'] or '—')
         return {'verificacao': 'releitura_apos_correcao', 'motivo': details,
-                'tipo': correction.get('tipo'), 'descricao_etiqueta': description,
-                'estoque_anterior': previous, 'estoque_enviado': stock, 'quantidade_apurada': received,
-                'compra': cost, 'venda': sale, 'codigo_grupo': group, 'ncm': ncm}
+                'tipo': correction.get('tipo'), 'descricao_etiqueta': saved['descricao'],
+                'estoque_anterior': previous, 'estoque_enviado': saved['estoque'], 'quantidade_apurada': received,
+                'compra': cost, 'venda': sale, 'codigo_grupo': saved['grupo'], 'ncm': saved['ncm']}
+
 
 
 PROFILE_EXAMPLE = r'''{
@@ -2833,7 +3066,7 @@ class LabelTab:
 class CadastroWindow:
     def __init__(self, root, private_fonts=0):
         self.root = root
-        root.title('SilviaStore | Cadastro Mobility 5.0.5')
+        root.title('SilviaStore | Cadastro Mobility 5.0.6')
         root.configure(bg=C['bg'])
         width = min(1320, root.winfo_screenwidth()-50)
         height = min(860, root.winfo_screenheight()-100)
@@ -2854,7 +3087,7 @@ class CadastroWindow:
         self.heading_font = installed.get('inter tight', self.body_font)
         self.icon_scale = root.winfo_fpixels('1i') / 96
         self.excel = None; self.batch = []; self.states = {}; self.active_line = None
-        self.profile = None; self.log_path = None
+        self.profile = None; self.log_path = None; self.report_path = None
         try:
             self.reference = ncm_reference()
         except (OSError, ValueError):
@@ -3058,10 +3291,17 @@ class CadastroWindow:
         result_actions.pack(fill='x', side='bottom', pady=(8, 0))
         self.result_back = self.button(result_actions, 'Outra planilha', self.result_return, background=C['bg'])
         self.result_back.pack(side='left')
-        self.open_report = self.button(result_actions, 'Abrir relatório', self.show_report,
+        self.open_report = self.button(result_actions, 'Relatório Excel', self.show_report,
                                        background=C['bg'])
         self.open_report.pack(side='left', padx=8)
         self.open_report.configure(state='disabled')
+        self.open_log = self.button(result_actions, 'Log técnico', self.show_log, background=C['bg'])
+        self.open_log.pack(side='left', padx=(0, 8))
+        self.open_log.configure(state='disabled')
+        self.revert_button = self.button(result_actions, 'Reverter lote', self.start_revert,
+                                         tone='danger', background=C['bg'])
+        self.revert_button.pack(side='left', padx=(0, 8))
+        self.revert_button.configure(state='disabled')
         self.resolve_button = self.button(result_actions, 'Resolver linha', self.review_uncertain,
                                           background=C['bg'])
         self.resolve_button.pack(side='left')
@@ -3631,12 +3871,14 @@ class CadastroWindow:
             self.counts()
 
     def restore_history(self):
+        self.report_path = None
+        self.open_report.configure(state='disabled' if self.running else 'normal')
         log = batch_log(self.batch)
         if log.is_file():
             self.set_report(log)
         else:
             self.log_path = None
-            self.open_report.configure(state='disabled')
+            self.open_log.configure(state='disabled')
         reasons = {}
         history = batch_history(log, self.batch, reasons)
         blocked, pending = False, False
@@ -3645,7 +3887,8 @@ class CadastroWindow:
             status = history.get(code)
             mark = effective_mark(self.batch, history, line, item)
             if mark == CONFIRMED:
-                self.set_row(line, 'success', 'Confirmado', reasons.get(code))
+                label = {'revertido': 'Revertido', 'revertendo': 'Reversão a conferir'}.get(status, 'Confirmado')
+                self.set_row(line, 'success', label, reasons.get(code) if status == 'confirmado' else label)
             elif mark == CHECK_SAVE:
                 blocked = True
                 if self.states[line] != 'uncertain':
@@ -3658,7 +3901,12 @@ class CadastroWindow:
                 elif self.states[line] == 'uncertain':
                     self.set_row(line, 'pending', 'Pendente', reasons.get(code))
         self.start.configure(state='normal' if pending and not history and not blocked else 'disabled')
-        self.resume_button.configure(state='normal' if pending and history and not blocked else 'disabled')
+        reversing = any(status in ('revertendo', 'revertido') for status in history.values())
+        self.resume_button.configure(state='normal' if pending and history and not blocked and not reversing
+                                     else 'disabled')
+        can_revert = not blocked and not self.running and any(
+            status in ('confirmado', 'revertendo') for status in history.values())
+        self.revert_button.configure(state='normal' if can_revert else 'disabled')
         self.show_row_detail()
         return history
 
@@ -3773,6 +4021,16 @@ class CadastroWindow:
         self.feedback('Perfil selecionado.', 'success')
 
     def show_report(self):
+        if self.running or not self.batch:
+            return
+        try:
+            if self.report_path is None or not self.report_path.is_file():
+                self.report_path = export_batch_report(self.batch, self.reference)
+            os.startfile(str(self.report_path), 'open')
+        except Exception as error:
+            self.feedback('Não foi possível abrir o relatório Excel. {}'.format(error), 'failure')
+
+    def show_log(self):
         if self.log_path is None: return
         try:
             if os.name=='nt': os.startfile(str(self.log_path),'open')
@@ -3782,6 +4040,39 @@ class CadastroWindow:
                 with self.log_path.open('r',encoding='utf-8') as f: data=f.read()
                 win=tk.Toplevel(self.root); win.title('Relatório Mobility'); win.geometry('780x400'); box=tk.Text(win,wrap='word'); box.pack(fill='both',expand=True); box.insert('1.0',data); box.configure(state='disabled')
             except Exception as e: self.feedback(str(e),'failure')
+
+    def start_revert(self):
+        if self.running or not self.batch or self.labels_tab.printing:
+            return
+        message = ('Restaurar estoque, custo e preço dos produtos cuja ficha ainda corresponde ao fim do lote?\n\n'
+                   'Mantenha o Mobility livre. Produtos novos e fichas com divergências ficam para '
+                   'conferência manual na aba Dados anteriores do relatório Excel. Depois, você pode '
+                   'usar Reverter lote novamente para o app verificar o resultado.')
+        if not messagebox.askyesno('Reverter lote', message, icon='warning', default='no', parent=self.root):
+            return
+        config = self.profile if self.profile is not None else json.loads(PROFILE_EXAMPLE)
+        self.running = True
+        self.active_line = None
+        self.stop_event = Event()
+        for tab in ('Etiquetas', 'Configurações'):
+            self.tab_controls[tab].state(['disabled'])
+        for control in self.mode_buttons:
+            control.state(['disabled'])
+        for control in (self.open_report, self.revert_button, self.resolve_button, self.resume_button):
+            control.configure(state='disabled')
+        self.stop.configure(state='normal')
+        message = 'Conferindo e restaurando o lote no Mobility.'
+        self.current_item.set('Reverter lote')
+        self.live_stage.set(message)
+        self.feedback(message)
+
+        def work():
+            try:
+                self.events.put(('rollback', revert_batch(self.batch, config, self.stop_event)))
+            except Exception as error:
+                self.events.put(('error', str(error)))
+
+        Thread(target=work, daemon=True).start()
 
     def run(self, resume=False):
         if self.running or not self.batch:
@@ -3835,6 +4126,8 @@ class CadastroWindow:
         self.pause_event = Event()
         self.decision = Queue()
         self.running = True
+        self.open_report.configure(state='disabled')
+        self.revert_button.configure(state='disabled')
         if automatic:
             self.pause_correction.configure(state='normal')
             self.pause_correction.pack(side='right', padx=(0, SPACE_SM))
@@ -3948,14 +4241,14 @@ class CadastroWindow:
                     if self.current_page == 'Cadastro':
                         self.review_approve.focus_set()
                     self.feedback('Confira os dados e marque a caixa na aba Cadastro.', 'warning')
-                elif kind in ('error', 'done', 'stopped'):
+                elif kind in ('error', 'done', 'stopped', 'rollback'):
                     self.finish(kind, payload)
         finally:
             self.poll_job = self.root.after(80, self.poll)
 
     def set_report(self, path):
         self.log_path = path
-        self.open_report.configure(state='normal')
+        self.open_log.configure(state='normal')
 
     def update_line(self, event, line, message):
         if event == 'report':
@@ -3998,6 +4291,13 @@ class CadastroWindow:
             self.feedback(payload, 'failure')
         elif kind == 'stopped':
             self.feedback(payload, 'warning')
+        elif kind == 'rollback':
+            count, pending = payload
+            summary = '{} produto(s) com reversão verificada.'.format(count)
+            self.feedback(summary, 'warning' if pending else 'success')
+            if pending:
+                messagebox.showwarning('Reversão do lote', summary + '\n\n' + '\n'.join(pending),
+                                       parent=self.root)
         else:
             count, log, completed = payload
             if log.is_file():
@@ -4012,6 +4312,11 @@ class CadastroWindow:
             self.start.configure(state='disabled')
             self.resume_button.configure(state='disabled')
             self.feedback(str(error), 'failure')
+        else:
+            try:
+                self.report_path = export_batch_report(self.batch, self.reference)
+            except Exception as error:
+                self.feedback('Relatório Excel pendente. {}'.format(error), 'warning')
         self.cadastro_page = 'Conferência'
         self.view_results()
 
