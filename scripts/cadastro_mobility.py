@@ -1,4 +1,4 @@
-# Versão 4.8.1
+# Versão 4.9.0
 """SilviaStore - Cadastro no Mobility, adaptado para Python 3.4.4 (32 bits).
 Dependencias: openpyxl 2.5.14, jdcal 1.4.1, et_xmlfile 1.0.1,
 pywinauto 0.6.8, six 1.12.0, comtypes 1.1.7 e pywin32 221 (32 bits).
@@ -192,7 +192,7 @@ def template(path, rows=(), reference=None, validate=False):
             raise
 
 
-def editor_rows(path):
+def editor_rows(path, preview_only=False):
     if EXCEL_ERROR is not None:
         raise RuntimeError('Dependência Excel indisponível: ' + EXCEL_ERROR)
     with path.open('rb') as source:
@@ -207,24 +207,31 @@ def editor_rows(path):
             if header.count(STATUS_HEADER) > 1:
                 raise ValueError('Mantenha somente uma coluna "{}".'.format(STATUS_HEADER))
             status = header.index(STATUS_HEADER) if STATUS_HEADER in header else None
-            if prior_logs(path):
-                raise ValueError('Há relatórios deste arquivo. Abra pelo botão Abrir Excel.')
-            try:
-                batch = scan_batch(book)
-            except ValueError:
-                batch = None
-            if batch is not None and batch_log(batch).is_file():
-                raise ValueError('Já existe histórico deste lote. Abra pelo botão Abrir Excel.')
+            if not preview_only:
+                if prior_logs(path):
+                    raise ValueError('Há relatórios deste arquivo. Abra pelo botão Abrir Excel.')
+                try:
+                    batch = scan_batch(book)
+                except ValueError:
+                    batch = None
+                if batch is not None and batch_log(batch).is_file():
+                    raise ValueError('Já existe histórico deste lote. Abra pelo botão Abrir Excel.')
             result = []
             for line, cells in enumerate(rows, 2):
-                barcode = cells[0].value
-                if barcode is not None and not isinstance(barcode, str):
-                    raise ValueError('Linha {}: {}'.format(line, BARCODE_TEXT_ERROR))
+                if not cells:
+                    continue
                 values = tuple('' if cell.value is None else str(cell.value)
                                for cell in cells[:len(FIELDS)])
                 if not any(values):
                     continue
-                if status is not None and cells[status].value not in (None, '', PENDING):
+                mark = cells[status].value if status is not None else None
+                if preview_only:
+                    result.append((line,) + values + ('' if mark is None else str(mark),))
+                    continue
+                barcode = cells[0].value
+                if barcode is not None and not isinstance(barcode, str):
+                    raise ValueError('Linha {}: {}'.format(line, BARCODE_TEXT_ERROR))
+                if mark not in (None, '', PENDING):
                     raise ValueError('Linha {} já registrada ou a conferir. Abra pelo botão Abrir Excel.'.format(line))
                 if any(cell.data_type in ('f', 'e') for cell in cells[:len(FIELDS)]):
                     raise ValueError('Linha {}: substitua fórmulas e erros por valores.'.format(line))
@@ -480,7 +487,7 @@ class ConfirmationPending(Exception):
 
 def run_batch(excel, batch, profile_path, review, report, notify=None,
               allow_existing_log=False, automatic=False, stop_event=None, resume=False,
-              confirm_from_program=False):
+              confirm_from_program=False, recover=None):
     log = batch_log(batch)
     with batch_lock(log):
         current = read_batch(excel)
@@ -496,11 +503,11 @@ def run_batch(excel, batch, profile_path, review, report, notify=None,
             raise ValueError('Confira os relatórios anteriores antes de repetir o lote.')
         return run_pending(batch, profile_path, review, report, notify,
                            automatic, stop_event, log, history,
-                           confirm_from_program=confirm_from_program)
+                           confirm_from_program=confirm_from_program, recover=recover)
 
 
 def run_pending(batch, profile_path, review, report, notify,
-                automatic, stop_event, log, history, confirm_from_program=False):
+                automatic, stop_event, log, history, confirm_from_program=False, recover=None):
     def check_stop():
         if stop_event is not None and stop_event.is_set():
             raise BatchStopped('Parada solicitada. Confira a edição atual no Mobility.')
@@ -567,8 +574,8 @@ def run_pending(batch, profile_path, review, report, notify,
                     stage('Verificando a gravação no Mobility')
                     profile.verify_saved(app, item, result)
                     result['verificacao'] = 'releitura'
-            except (BatchStopped, ConfirmationPending) as error:
-                if confirmation_pending or isinstance(error, ConfirmationPending):
+            except BatchStopped as error:
+                if confirmation_pending:
                     status, event = 'gravacao_a_conferir', 'line_uncertain'
                     message = 'Gravação a conferir antes de repetir. {}'.format(error)
                 else:
@@ -581,18 +588,44 @@ def run_pending(batch, profile_path, review, report, notify,
                     stage(message)
                 return confirmed, log, False
             except Exception as error:
-                status = 'gravacao_a_conferir' if confirmation_pending else 'interrompido'
+                uncertain = confirmation_pending or isinstance(error, ConfirmationPending)
+                can_recover = recover is not None and (stop_event is None or not stop_event.is_set())
+                status = 'gravacao_a_conferir' if uncertain or can_recover else 'interrompido'
                 record(journal, line, item, status, motivo=str(error))
                 save_error(traceback.format_exc())
-                message = ('Confira a gravação no Mobility antes de repetir. ' if confirmation_pending else '') + str(error)
-                if notify is not None:
-                    notify('line_uncertain' if confirmation_pending else 'line_failure', line, message)
-                else:
-                    stage('Falha: ' + message)
-                return confirmed, log, False
+                if not can_recover:
+                    message = ('Confira a gravação no Mobility antes de repetir. ' if uncertain else '') + str(error)
+                    if notify is not None:
+                        notify('line_uncertain' if uncertain else 'line_failure', line, message)
+                    else:
+                        stage('Falha: ' + message)
+                    return confirmed, log, False
+                stage('Aguardando resolução manual desta linha')
+                problem = str(error)
+                result = None
+                while recover(item, problem):
+                    try:
+                        check_stop()
+                        profile.check_start(app)
+                        form = profile.window(app, 'formulario')
+                        if form.exists(timeout=0) and form.is_visible():
+                            raise ValueError('Feche a ficha do produto e volte à busca.')
+                        check_stop()
+                    except BatchStopped:
+                        break
+                    except Exception as readiness_error:
+                        problem = '{} Volte à busca de produtos e marque a caixa novamente.'.format(readiness_error)
+                        continue
+                    result = {'verificacao': 'confirmacao_do_operador',
+                              'motivo': 'Gravação confirmada pelo operador após resolução manual.'}
+                    break
+                if result is None:
+                    if notify is not None:
+                        notify('line_uncertain', line, 'Confira a gravação no Mobility antes de repetir.')
+                    return confirmed, log, False
             record(journal, line, item, 'confirmado', **result)
             confirmed += 1
-            message = 'Conferido no Mobility'
+            message = result.get('motivo', 'Conferido no Mobility')
             if notify is not None:
                 notify('line_success', line, message)
             else:
@@ -1455,8 +1488,10 @@ class Panel(tk.Frame):
 
 
 class ProductEditor:
-    def __init__(self, window):
+    def __init__(self, window, preview=None, on_import=None):
         self.window = window
+        self.preview_only = preview is not None
+        self.preview_rows = preview[1] if self.preview_only else None
         self.dialog = tk.Toplevel(window.root)
         self.dialog.title('Editor de produtos')
         self.dialog.configure(bg=C['bg'])
@@ -1472,27 +1507,35 @@ class ProductEditor:
 
         content = tk.Frame(self.dialog, bg=C['bg'])
         content.pack(fill='both', expand=True, padx=16, pady=12)
-        window.label(content, 'Editor de produtos', 19, True, bg=C['bg']).pack(anchor='w')
-        window.label(content, 'Duplo clique ou F2 para editar. Cole várias células com Ctrl+V.',
+        title = 'Prévia da planilha' if self.preview_only else 'Editor de produtos'
+        hint = ('{} · {} linha(s) na aba Produtos'.format(preview[0].name, len(preview[1]))
+                if self.preview_only else 'Duplo clique ou F2 para editar. Cole várias células com Ctrl+V.')
+        window.label(content, title, 19, True, bg=C['bg']).pack(anchor='w')
+        window.label(content, hint,
                      bg=C['bg'], color=C['muted']).pack(anchor='w', pady=(2, 10))
         actions = tk.Frame(content, bg=C['bg'])
         actions.pack(fill='x', pady=(0, 8))
-        for label, action in (('Abrir rascunho', self.open_draft), ('Adicionar linha', self.add_row),
-                              ('Remover linha', self.remove_row)):
-            window.button(actions, label, action, background=C['bg']).pack(side='left', padx=(0, 6))
-        window.button(actions, 'Consultar NCM', self.show_ncm, background=C['bg']).pack(side='right')
+        if not self.preview_only:
+            for label, action in (('Abrir rascunho', self.open_draft), ('Adicionar linha', self.add_row),
+                                  ('Remover linha', self.remove_row)):
+                window.button(actions, label, action, background=C['bg']).pack(side='left', padx=(0, 6))
+            window.button(actions, 'Consultar NCM', self.show_ncm, background=C['bg']).pack(side='right')
 
         frame = tk.Frame(content, bg=C['surface'])
         frame.pack(fill='both', expand=True)
         frame.columnconfigure(0, weight=1)
         frame.rowconfigure(0, weight=1)
-        self.grid = ttk.Treeview(frame, columns=('linha',) + tuple(FIELDS), show='headings', height=7,
+        columns = ('linha',) + tuple(FIELDS) + (('status_excel',) if self.preview_only else ())
+        self.grid = ttk.Treeview(frame, columns=columns, show='headings', height=7,
                                  selectmode='browse', style='Mobility.Treeview')
         self.grid.heading('linha', text='#')
         self.grid.column('linha', width=44, stretch=False, anchor='center')
         for field, (label, width) in FIELDS.items():
             self.grid.heading(field, text=label, anchor='w')
             self.grid.column(field, width=max(85, width * 6), stretch=False)
+        if self.preview_only:
+            self.grid.heading('status_excel', text=STATUS_HEADER)
+            self.grid.column('status_excel', width=165, stretch=False)
         self.grid.grid(row=0, column=0, sticky='nsew')
         vertical = ttk.Scrollbar(frame, orient='vertical', command=self.scroll_y)
         horizontal = ttk.Scrollbar(frame, orient='horizontal', command=self.scroll_x)
@@ -1500,26 +1543,40 @@ class ProductEditor:
         horizontal.grid(row=1, column=0, sticky='ew')
         self.grid.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
         self.grid.tag_configure('alternate', background=C['nav'])
-        self.grid.bind('<Button-1>', self.pick)
-        self.grid.bind('<Double-1>', self.open_cell)
-        self.grid.bind('<F2>', self.open_cell)
-        self.grid.bind('<Return>', self.open_cell)
-        self.grid.bind('<Control-v>', self.paste)
-        self.grid.bind('<Control-V>', self.paste)
-        self.grid.bind('<MouseWheel>', lambda event: self.finish_cell())
+        if not self.preview_only:
+            self.grid.bind('<Button-1>', self.pick)
+            self.grid.bind('<Double-1>', self.open_cell)
+            self.grid.bind('<F2>', self.open_cell)
+            self.grid.bind('<Return>', self.open_cell)
+            self.grid.bind('<Control-v>', self.paste)
+            self.grid.bind('<Control-V>', self.paste)
+            self.grid.bind('<MouseWheel>', lambda event: self.finish_cell())
 
         footer = tk.Frame(content, bg=C['bg'])
         footer.pack(fill='x', pady=(8, 0))
-        self.status = tk.StringVar(self.dialog, 'Cada linha representa um produto.')
+        self.status = tk.StringVar(self.dialog, 'Prévia somente para leitura.' if self.preview_only
+                                   else 'Cada linha representa um produto.')
         window.label(content, variable=self.status, bg=C['bg'], color=C['muted'],
                      wraplength=670, justify='left').pack(anchor='w', pady=(5, 0))
-        window.button(footer, 'Salvar rascunho', lambda: self.save(False),
-                      background=C['bg']).pack(side='left')
-        window.button(footer, 'Salvar e conferir lote', lambda: self.save(True),
-                      True, background=C['bg']).pack(side='right')
-        for _ in range(8):
-            self.append_row()
-        self.focus_row(self.grid.get_children()[0])
+        if self.preview_only:
+            for index, values in enumerate(preview[1]):
+                self.grid.insert('', 'end', values=values, tags=('alternate',) if index % 2 else ())
+            self.dialog.bind('<Escape>', lambda event: self.close())
+            window.button(footer, 'Cancelar', self.close, background=C['bg']).pack(side='left')
+            proceed = window.button(footer, 'Usar planilha', lambda: on_import(self),
+                                    True, background=C['bg'])
+            proceed.pack(side='right')
+            proceed.focus_set()
+        else:
+            window.button(footer, 'Salvar rascunho', lambda: self.save(False),
+                          background=C['bg']).pack(side='left')
+            window.button(footer, 'Salvar e conferir lote', lambda: self.save(True),
+                          True, background=C['bg']).pack(side='right')
+            for _ in range(8):
+                self.append_row()
+        children = self.grid.get_children()
+        if children:
+            self.focus_row(children[0])
 
     def append_row(self, values=None):
         index = len(self.grid.get_children())
@@ -1695,7 +1752,7 @@ class ProductEditor:
         self.status.set('Rascunho salvo em {}.'.format(path.name))
         if import_now:
             self.dialog.destroy()
-            self.window.load(path)
+            self.window.load_batch(path)
 
     def can_discard(self):
         return not self.dirty or messagebox.askyesno('Alterações no editor',
@@ -2417,6 +2474,8 @@ class LabelTab:
         width, height = label_paper(model)
         self.window.label(panel, '{} · mídia de {} × {} mm'.format(model[0], width, height),
                           color=C['muted']).pack(anchor='w', pady=(2, SPACE_SM))
+        self.window.label(panel, 'Envio direto à impressora pelo Windows.',
+                          color=C['muted']).pack(anchor='w', pady=(0, SPACE_SM))
         self.window.label(panel, 'Impressora').pack(anchor='w')
         picker = ttk.Combobox(panel, values=printers, state='readonly', width=43)
         picker.current(printers.index(default) if default in printers else 0)
@@ -2484,7 +2543,7 @@ class LabelTab:
 class CadastroWindow:
     def __init__(self, root, private_fonts=0):
         self.root = root
-        root.title('SilviaStore | Cadastro Mobility 4.8.1')
+        root.title('SilviaStore | Cadastro Mobility 4.9.0')
         root.configure(bg=C['bg'])
         width = min(1240, root.winfo_screenwidth()-50)
         height = min(680, root.winfo_screenheight()-100)
@@ -2649,8 +2708,9 @@ class CadastroWindow:
         self.bar.pack(fill='x', padx=16, pady=(0, 12))
 
         self.review_panel = Panel(running, C['amber_bg'], C['border'], C['bg'])
-        self.label(self.review_panel, 'Confirme este produto', 13, True, C['amber'],
-                   C['amber_bg']).pack(anchor='w', padx=16, pady=(10, 2))
+        self.review_title = tk.StringVar(root)
+        self.label(self.review_panel, size=13, bold=True, color=C['amber'], bg=C['amber_bg'],
+                   variable=self.review_title).pack(anchor='w', padx=16, pady=(10, 2))
         review_content = tk.Frame(self.review_panel, bg=C['amber_bg'])
         review_content.pack(fill='both', expand=True, padx=16)
         self.review_box = tk.Text(review_content, height=7, wrap='word', font=(self.body_font, 10),
@@ -2661,9 +2721,12 @@ class CadastroWindow:
         self.review_box.pack(side='left', fill='both', expand=True)
         review_actions = tk.Frame(self.review_panel, bg=C['amber_bg'])
         review_actions.pack(fill='x', padx=16, pady=12)
-        self.review_approve = self.button(review_actions, 'Confirmar e avançar', self.answer, True,
-                                          background=C['amber_bg'])
-        self.review_approve.pack(side='right')
+        self.review_checked = tk.BooleanVar(root, False)
+        self.review_approve = tk.Checkbutton(review_actions, variable=self.review_checked,
+                                             command=self.answer, bg=C['amber_bg'], fg=C['text'],
+                                             activebackground=C['amber_bg'], activeforeground=C['text'],
+                                             font=(self.body_font, 10), anchor='w', takefocus=True)
+        self.review_approve.pack(fill='x')
 
         result = self.pages['Resultado']
         metrics = tk.Frame(result, bg=C['bg'])
@@ -2950,7 +3013,7 @@ class CadastroWindow:
         if automatic:
             message = 'Grava e verifica os itens sem aprovação por linha.'
         else:
-            message = 'Confira cada produto e clique em Confirmar e avançar. O programa grava e verifica antes de seguir.'
+            message = 'Confira cada produto e marque a caixa da linha. O programa grava e verifica antes de seguir.'
         if pilot:
             message += ' O perfil selecionado está em teste unitário; lotes maiores exigem autorização.'
         self.mode_hint.set(message + '\nPara grupo informado por nome, selecione-o no Mobility e pressione F11.')
@@ -3125,13 +3188,29 @@ class CadastroWindow:
             path = filedialog.askopenfilename(parent=self.root, filetypes=[('Excel', '*.xlsx')])
         if not path:
             return
+        path = Path(path)
         try:
-            batch = read_batch(Path(path))
+            rows = editor_rows(path, preview_only=True)
         except Exception as error:
             self.feedback('Confira os dados da planilha.', 'failure')
             messagebox.showerror('Confira a planilha', str(error), parent=self.root)
             return
-        self.excel = Path(path)
+        ProductEditor(self, preview=(path, rows),
+                      on_import=lambda editor: self.load_batch(path, for_labels, editor))
+
+    def load_batch(self, path, for_labels=False, editor=None):
+        try:
+            if editor is not None and editor_rows(path, preview_only=True) != editor.preview_rows:
+                raise ValueError('A planilha mudou depois de aberta. Reabra o arquivo para ver a prévia atualizada.')
+            batch = read_batch(path)
+        except Exception as error:
+            self.feedback('Confira os dados da planilha.', 'failure')
+            messagebox.showerror('Confira a planilha', str(error),
+                                 parent=editor.dialog if editor is not None else self.root)
+            return
+        if editor is not None:
+            editor.dialog.destroy()
+        self.excel = path
         self.batch = batch
         self.items_by_line = dict(batch)
         self.states = {}
@@ -3277,17 +3356,24 @@ class CadastroWindow:
         Thread(target=self.work, args=(config, bool(logs), automatic, resume), daemon=True).start()
 
     def work(self, config, permission, automatic, resume):
-        def review(item, result):
-            self.events.put(('review', review_text(item, result) + '\n\n' +
-                             'Confira os valores no Mobility sem clicar em Confirmar lá. '
-                             'Clique em Confirmar e avançar aqui para gravar este produto. '
-                             'O próximo só será preparado após verificar a gravação.'))
+        def wait_for_check(kind, message):
+            self.events.put(('review', (kind, message)))
             while not self.stop_event.is_set():
                 try:
                     return self.decision.get(timeout=0.08)
                 except Empty:
                     pass
             return False
+
+        def review(item, result):
+            return wait_for_check('approval', review_text(item, result) + '\n\n' +
+                                  'Confira os valores e marque a caixa para autorizar a gravação pelo app.')
+
+        def recover(item, problem):
+            return wait_for_check('recovery', '{}\n\nProduto {} · {} unidade(s). '
+                                  'Se já foi gravado, confira o registro. Caso contrário, conclua a entrada '
+                                  'no Mobility. Volte à busca de produtos e marque a caixa no app.'.format(
+                                      problem, item['codigo_barras'], item['quantidade']))
 
         def notify(kind, line, message):
             self.events.put(('notify', (kind, line, message)))
@@ -3296,7 +3382,8 @@ class CadastroWindow:
             result = run_batch(self.excel, self.batch, config, review,
                                lambda line, stage:self.events.put(('stage', (line, stage))),
                                notify=notify, allow_existing_log=permission, automatic=automatic,
-                               stop_event=self.stop_event, resume=resume, confirm_from_program=True)
+                               stop_event=self.stop_event, resume=resume, confirm_from_program=True,
+                               recover=recover)
             self.events.put(('done', result))
         except BatchStopped as error:
             self.events.put(('stopped', str(error)))
@@ -3322,18 +3409,27 @@ class CadastroWindow:
                 elif kind == 'review':
                     if self.stop_event.is_set():
                         continue
+                    review_kind, message = payload
+                    recovering = review_kind == 'recovery'
                     self.reviewing = True
+                    self.review_checked.set(False)
+                    self.review_title.set(('Resolver linha {}' if recovering else 'Conferir linha {}')
+                                          .format(self.active_line))
+                    self.review_approve.configure(text='Gravação conferida — seguir para a próxima linha' if recovering
+                                                  else 'Autorizar gravação desta linha e avançar')
                     if self.active_line is not None:
-                        self.set_row(self.active_line, 'review', 'Em revisão')
+                        self.set_row(self.active_line, 'uncertain' if recovering else 'review',
+                                     'A conferir' if recovering else 'Em revisão', message)
                     self.review_box.configure(state='normal')
                     self.review_box.delete('1.0', 'end')
-                    self.review_box.insert('1.0', payload)
+                    self.review_box.insert('1.0', message)
                     self.review_box.configure(state='disabled')
                     self.review_panel.pack(fill='both', expand=True, pady=(SPACE_MD, 0))
                     self.root.lift()
                     if self.current_page == 'Cadastro':
                         self.review_approve.focus_set()
-                    self.feedback('Confira os valores. Confirme e avance por este programa.', 'warning')
+                    self.feedback('Resolva a linha e confirme na aba Cadastro.' if recovering else
+                                  'Confira os valores e marque a caixa na aba Cadastro.', 'warning')
                 elif kind in ('error', 'done', 'stopped'):
                     self.finish(kind, payload)
         finally:
@@ -3409,10 +3505,10 @@ class CadastroWindow:
         self.feedback(STOPPING, 'warning')
 
     def answer(self):
-        if self.reviewing:
+        if self.reviewing and self.review_checked.get():
             self.reviewing = False
             self.review_panel.pack_forget()
-            self.live_stage.set('Confirmação recebida. Reconferindo antes de gravar…')
+            self.live_stage.set('Confirmação recebida. Verificando o Mobility.')
             self.stop.focus_set()
             self.decision.put(True)
 
