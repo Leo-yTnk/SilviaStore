@@ -1,4 +1,4 @@
-# Versão 5.0.1
+# Versão 5.0.2
 """SilviaStore - Cadastro no Mobility, adaptado para Python 3.4.4 (32 bits).
 Dependencias: openpyxl 2.5.14, jdcal 1.4.1, et_xmlfile 1.0.1,
 pywinauto 0.6.8, six 1.12.0, comtypes 1.1.7 e pywin32 221 (32 bits).
@@ -1940,7 +1940,7 @@ LABEL_MODELS = (
 )
 LABEL_DOTS_MM = 8
 SETTINGS_DEFAULTS = {'label_model': LABEL_MODELS[0][0], 'labels_by_product': False,
-                     'reduce_motion': False}
+                     'reduce_motion': False, 'label_printer': 'Zebra TLP 2844'}
 
 
 def settings_path():
@@ -1957,6 +1957,8 @@ def load_settings(path):
     if isinstance(data, dict):
         if data.get('label_model') in tuple(model[0] for model in LABEL_MODELS):
             settings['label_model'] = data['label_model']
+        if isinstance(data.get('label_printer'), str):
+            settings['label_printer'] = data['label_printer']
         for key in ('labels_by_product', 'reduce_motion'):
             if isinstance(data.get(key), bool):
                 settings[key] = data[key]
@@ -2243,7 +2245,27 @@ def print_label_queue(printer, model, queue):
                 draw_product_label(surface, model, 0, item, paint=False)
             except ValueError as error:
                 raise ValueError('Linha {}: {}'.format(line, error))
-        dc = gdi.check(gdi.CreateDCW('WINSPOOL', printer, None, None))
+        import win32print
+        try:
+            handle = win32print.OpenPrinter(printer)
+            try:
+                info = win32print.GetPrinter(handle, 2)
+                printer = info['pPrinterName']
+            finally:
+                win32print.ClosePrinter(handle)
+        except Exception as error:
+            raise RuntimeError('Abrir impressora "{}": {}. Confira o nome instalado no Windows.'.format(printer, error))
+        ctypes.set_last_error(0)
+        dc = gdi.CreateDCW(None, printer, None, None)
+        if not dc:
+            first_error = ctypes.get_last_error()
+            ctypes.set_last_error(0)
+            dc = gdi.CreateDCW('WINSPOOL', printer, None, None)
+            if not dc:
+                raise RuntimeError('CreateDCW: impressora "{}"; driver "{}"; porta "{}"; erros {} / {}. '
+                                   'Teste uma página pelo Windows e confira o driver e o spooler.'.format(
+                                       printer, info.get('pDriverName'), info.get('pPortName'),
+                                       first_error, ctypes.get_last_error()))
         sent = 0
         job_open = False
         try:
@@ -2515,7 +2537,7 @@ class LabelTab:
         try:
             import win32print
             printers = sorted({item[2] for item in win32print.EnumPrinters(
-                win32print.PRINTER_ENUM_LOCAL | win32print.PRINTER_ENUM_CONNECTIONS, None, 2)})
+                win32print.PRINTER_ENUM_LOCAL | win32print.PRINTER_ENUM_CONNECTIONS, None, 4)})
             if not printers:
                 raise ValueError('Nenhuma impressora instalada no Windows.')
             try:
@@ -2540,15 +2562,24 @@ class LabelTab:
         self.window.label(panel, 'Envio direto à impressora pelo Windows.',
                           color=C['muted']).pack(anchor='w', pady=(0, SPACE_SM))
         self.window.label(panel, 'Impressora').pack(anchor='w')
-        picker = ttk.Combobox(panel, values=printers, state='readonly', width=43)
-        picker.current(printers.index(default) if default in printers else 0)
+        picker = ttk.Combobox(panel, values=printers, state='normal', width=43)
+        preferred = self.window.settings['label_printer'].strip()
+        match = next((name for name in printers if name.lower() == preferred.lower()), None)
+        if match is None and preferred:
+            matches = [name for name in printers if preferred.lower() in name.lower()]
+            if len(matches) == 1:
+                match = matches[0]
+        picker.set(match or preferred or (default if default in printers else ''))
         picker.pack(fill='x', pady=(2, SPACE_MD))
         buttons = tk.Frame(panel, bg=C['surface'])
         buttons.pack(fill='x')
         self.window.button(buttons, 'Cancelar', popup.destroy).pack(side='left')
 
         def submit():
-            printer = picker.get()
+            printer = picker.get().strip()
+            if not printer:
+                messagebox.showerror('Impressoras', 'Informe o nome da impressora.', parent=popup)
+                return
             popup.destroy()
             self.send(printer, model, queue)
 
@@ -3063,6 +3094,25 @@ class CadastroWindow:
         ttk.Checkbutton(label_row, text='Começar uma fileira por produto',
                         variable=self.preferred_grouping).pack(side='left', padx=SPACE_LG)
 
+        printer_row = tk.Frame(labels, bg=C['surface'])
+        printer_row.pack(fill='x', pady=(SPACE_SM, 0))
+        self.label(printer_row, 'Impressora padrão').pack(side='left', padx=(0, SPACE_SM))
+        self.preferred_printer = tk.StringVar(self.root, self.settings['label_printer'])
+        printer_picker = ttk.Combobox(printer_row, textvariable=self.preferred_printer, width=35)
+        printer_picker.pack(side='left', fill='x', expand=True)
+
+        def refresh_printers():
+            try:
+                import win32print
+                names = sorted({item[2] for item in win32print.EnumPrinters(
+                    win32print.PRINTER_ENUM_LOCAL | win32print.PRINTER_ENUM_CONNECTIONS, None, 4)})
+                printer_picker.configure(values=names)
+            except Exception as error:
+                self.feedback('Não foi possível listar impressoras: {}'.format(error), 'failure')
+
+        printer_picker.configure(postcommand=refresh_printers)
+        self.button(printer_row, 'Atualizar lista', refresh_printers).pack(side='right', padx=(SPACE_SM, 0))
+
         appearance = self.section(page, 'Aparência')
         self.reduce_motion = tk.BooleanVar(self.root, self.settings['reduce_motion'])
         ttk.Checkbutton(appearance, text='Reduzir movimento',
@@ -3078,7 +3128,8 @@ class CadastroWindow:
     def apply_preferences(self):
         settings = {'label_model': self.preferred_model.get(),
                     'labels_by_product': self.preferred_grouping.get(),
-                    'reduce_motion': self.reduce_motion.get()}
+                    'reduce_motion': self.reduce_motion.get(),
+                    'label_printer': self.preferred_printer.get().strip()}
         try:
             save_settings(settings_path(), settings)
         except OSError as error:
