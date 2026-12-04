@@ -1,4 +1,4 @@
-# Versão 5.0.8
+# Versão 5.0.9
 """SilviaStore - Cadastro no Mobility, adaptado para Python 3.4.4 (32 bits).
 Dependencias: openpyxl 2.5.14, jdcal 1.4.1, et_xmlfile 1.0.1,
 pywinauto 0.6.8, six 1.12.0, comtypes 1.1.7 e pywin32 221 (32 bits).
@@ -534,6 +534,9 @@ def export_batch_report(batch, reference=None):
                 if event.get('verificacao') == 'releitura':
                     note = note or 'Gravação conferida no Mobility. Estoque final: {}.'.format(
                         event.get('estoque_enviado', 'não disponível'))
+                elif event.get('verificacao') == 'retorno_a_busca':
+                    note = note or ('O Mobility voltou à busca após Confirmar. '
+                                    'Os valores foram lidos na ficha antes da gravação.')
             elif mark == CONFIRMED:
                 note = 'Confirmação herdada do Excel. Valores mantidos da planilha de origem.'
             if 'descricao_etiqueta' not in event and mark == CONFIRMED and event.get('status') == 'confirmado':
@@ -722,14 +725,15 @@ def run_pending(batch, profile_path, review, report, notify,
             try:
                 form, result = profile.prepare(app, item, stage, correction)
                 if automatic:
+                    values = profile.read_snapshot(form, item['codigo_barras'])
+                    result.update({key: values[field] for field, key in ROLLBACK_FIELDS.items()})
+                    result['quantidade_apurada'] = item['quantidade']
                     check_stop()
                     if pause_event is not None and pause_event.is_set():
                         raise CorrectionRequested('Pausa solicitada antes de gravar este produto.')
                     stage('Gravando produto no Mobility')
                     profile.confirm(app, form, item['codigo_barras'], before_confirm)
-                    stage('Conferindo os dados gravados no Mobility')
-                    profile.verify_saved(app, item, result)
-                    result['verificacao'] = 'releitura'
+                    result['verificacao'] = 'retorno_a_busca'
                 else:
                     if not approved:
                         stage('Aguardando confirmação no programa' if confirm_from_program
@@ -824,7 +828,9 @@ def run_pending(batch, profile_path, review, report, notify,
             result['dados_anteriores'] = correction.get('dados_anteriores')
             record(journal, line, item, 'confirmado', **result)
             confirmed += 1
-            message = result.get('motivo', 'Conferido no Mobility')
+            summary = ('Confirmado no Mobility' if result.get('verificacao') == 'retorno_a_busca'
+                       else 'Conferido no Mobility')
+            message = result.get('motivo', summary)
             if notify is not None:
                 notify('line_success', line, message)
             else:
@@ -3109,7 +3115,7 @@ class LabelTab:
 class CadastroWindow:
     def __init__(self, root, private_fonts=0):
         self.root = root
-        root.title('SilviaStore | Cadastro Mobility 5.0.8')
+        root.title('SilviaStore | Cadastro Mobility 5.0.9')
         root.configure(bg=C['bg'])
         width = min(1320, root.winfo_screenwidth()-50)
         height = min(860, root.winfo_screenheight()-100)
