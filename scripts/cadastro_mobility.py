@@ -1,4 +1,4 @@
-# Versão 5.0.7
+# Versão 5.0.8
 """SilviaStore - Cadastro no Mobility, adaptado para Python 3.4.4 (32 bits).
 Dependencias: openpyxl 2.5.14, jdcal 1.4.1, et_xmlfile 1.0.1,
 pywinauto 0.6.8, six 1.12.0, comtypes 1.1.7 e pywin32 221 (32 bits).
@@ -765,7 +765,9 @@ def run_pending(batch, profile_path, review, report, notify,
                 return confirmed, log, False
             except Exception as error:
                 uncertain = confirmation_pending or isinstance(error, ConfirmationPending)
-                can_recover = recover is not None and (stop_event is None or not stop_event.is_set())
+                unattended = automatic and not isinstance(error, CorrectionRequested)
+                can_recover = (not unattended and recover is not None
+                               and (stop_event is None or not stop_event.is_set()))
                 status = 'gravacao_a_conferir' if uncertain or can_recover else 'interrompido'
                 record(journal, line, item, status, motivo=str(error),
                        dados_anteriores=correction.get('dados_anteriores'))
@@ -773,10 +775,24 @@ def run_pending(batch, profile_path, review, report, notify,
                     save_error(traceback.format_exc())
                 if not can_recover:
                     message = ('Confira a gravação no Mobility antes de repetir. ' if uncertain else '') + str(error)
+                    can_continue = False
+                    if unattended:
+                        try:
+                            check_stop()
+                            profile.return_to_search(app, item['codigo_barras'])
+                            can_continue = True
+                        except BatchStopped:
+                            pass
+                        except Exception as blocked:
+                            message = 'Lote encerrado: {}\n{}'.format(blocked, message)
+                            record(journal, line, item, status, motivo=message,
+                                   dados_anteriores=correction.get('dados_anteriores'))
                     if notify is not None:
                         notify('line_uncertain' if uncertain else 'line_failure', line, message)
                     else:
                         stage('Falha: ' + message)
+                    if can_continue:
+                        continue
                     return confirmed, log, False
                 if pause_event is not None:
                     pause_event.clear()
@@ -1423,6 +1439,29 @@ class Profile:
         self.verify(form, 'codigo_atual', code)
         self.click_form_button(app, form, 'Confirmar', code, before_confirm)
 
+    def return_to_search(self, app, code):
+        if self.dialogs(app):
+            dialog = self.lookup_result(app, code)
+            if dialog is None:
+                raise ValueError('O aviso do Mobility mudou durante a recuperação da busca.')
+            self.decline_new(dialog)
+        elif self.sector_picker(app) is None and self.form_open(app):
+            form = self.window(app, 'formulario')
+            self.tab(form, 'cadastro')
+            self.click_form_button(app, form, 'Cancelar', code)
+            return
+        self.check_start(app)
+
+    def decline_new(self, dialog):
+        buttons = [control for control in dialog.descendants()
+                   if control.class_name() == 'Button' and control.control_id() == 7
+                   and search_key(control.window_text().replace('&', '').strip()) == 'nao'
+                   and control.is_visible() and control.is_enabled()]
+        if len(buttons) != 1:
+            raise ValueError('Feche o aviso de produto inexistente no Mobility.')
+        self.check_stop()
+        buttons[0].click()
+
     def verify_saved(self, app, item, result):
         if self.search(app, item['codigo_barras']) is not None:
             raise ValueError('Produto não encontrado na conferência após a gravação.')
@@ -1484,14 +1523,7 @@ class Profile:
             raise ValueError('Feche a ficha aberta e volte à busca de produtos.')
         dialog = self.search(app, code)
         if dialog is not None:
-            buttons = [control for control in dialog.descendants()
-                       if control.class_name() == 'Button' and control.control_id() == 7
-                       and search_key(control.window_text().replace('&', '').strip()) == 'nao'
-                       and control.is_visible() and control.is_enabled()]
-            if len(buttons) != 1:
-                raise ValueError('Feche o aviso de produto inexistente no Mobility.')
-            self.check_stop()
-            buttons[0].click()
+            self.decline_new(dialog)
             self.check_start(app)
             return 'O cadastro anterior não foi localizado.' if before['existe'] else None
 
@@ -3077,7 +3109,7 @@ class LabelTab:
 class CadastroWindow:
     def __init__(self, root, private_fonts=0):
         self.root = root
-        root.title('SilviaStore | Cadastro Mobility 5.0.7')
+        root.title('SilviaStore | Cadastro Mobility 5.0.8')
         root.configure(bg=C['bg'])
         width = min(1320, root.winfo_screenwidth()-50)
         height = min(860, root.winfo_screenheight()-100)
@@ -4314,7 +4346,11 @@ class CadastroWindow:
             if log.is_file():
                 self.set_report(log)
             if completed:
-                self.feedback('Lote concluído. {} produto(s) confirmado(s).'.format(count), 'success')
+                pending = len(self.batch) - count
+                summary = 'Lote concluído. {} produto(s) confirmado(s).'.format(count)
+                if pending:
+                    summary += ' {} produto(s) para revisar no relatório.'.format(pending)
+                self.feedback(summary, 'warning' if pending else 'success')
             elif self.status.get() == STOPPING:
                 self.feedback('Lote interrompido. Confira o estado do Mobility.', 'warning')
         try:
