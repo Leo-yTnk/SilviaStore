@@ -1,4 +1,4 @@
-# Versão 5.0.6
+# Versão 5.0.7
 """SilviaStore - Cadastro no Mobility, adaptado para Python 3.4.4 (32 bits).
 Dependencias: openpyxl 2.5.14, jdcal 1.4.1, et_xmlfile 1.0.1,
 pywinauto 0.6.8, six 1.12.0, comtypes 1.1.7 e pywin32 221 (32 bits).
@@ -725,8 +725,9 @@ def run_pending(batch, profile_path, review, report, notify,
                     check_stop()
                     if pause_event is not None and pause_event.is_set():
                         raise CorrectionRequested('Pausa solicitada antes de gravar este produto.')
-                    stage('Gravando e conferindo no Mobility')
+                    stage('Gravando produto no Mobility')
                     profile.confirm(app, form, item['codigo_barras'], before_confirm)
+                    stage('Conferindo os dados gravados no Mobility')
                     profile.verify_saved(app, item, result)
                     result['verificacao'] = 'releitura'
                 else:
@@ -789,9 +790,6 @@ def run_pending(batch, profile_path, review, report, notify,
                     try:
                         check_stop()
                         profile.check_start(app)
-                        form = profile.window(app, 'formulario')
-                        if form.exists(timeout=0) and form.is_visible():
-                            raise ValueError('Feche a ficha do produto e volte à busca.')
                         check_stop()
                         stage('Relendo os dados gravados no Mobility')
                         result = profile.read_corrected(app, item['codigo_barras'], correction)
@@ -975,13 +973,21 @@ class Profile:
     def dialogs(self, app):
         return [w for w in app.windows(visible_only=True) if w.class_name() == '#32770']
 
+    def form_open(self, app):
+        form = self.window(app, 'formulario')
+        return form.exists(timeout=0) and form.is_visible()
+
+    def check_search_screen(self, app):
+        if self.dialogs(app) or self.sector_picker(app) is not None or self.form_open(app):
+            raise ValueError('Feche a ficha ou janela pendente e volte à busca de produtos.')
+
     def check_start(self, app):
-        if self.dialogs(app) or self.sector_picker(app) is not None:
-            raise ValueError('Resolva a janela pendente e volte a busca de produtos.')
+        self.check_search_screen(app)
         listing = self.window(app, 'lista')
         listing.wait('ready', timeout=5)
         self.field(listing, 'busca')
-        if self.dialogs(app) or not listing.is_enabled():
+        self.check_search_screen(app)
+        if not listing.is_enabled():
             raise ValueError('A busca de produtos está bloqueada por uma janela do Mobility.')
         return listing
 
@@ -1273,8 +1279,10 @@ class Profile:
         self.check_stop()
         listing = self.check_start(app)
         self.write(listing, 'busca', code)
-        if not self.field(listing, 'busca').has_keyboard_focus() or self.dialogs(app):
-            raise ValueError('Foco perdido ou diálogo aberto antes da pesquisa.')
+        search_field = self.field(listing, 'busca')
+        self.check_search_screen(app)
+        if not search_field.has_keyboard_focus() or search_field.window_text().strip() != code:
+            raise ValueError('O foco ou o código na busca mudou antes da pesquisa.')
         self.check_stop()
         send_keys('{ENTER}', pause=0.12)
         return self.lookup_result(app, code)
@@ -1387,7 +1395,7 @@ class Profile:
         if len(buttons) != 1:
             raise ValueError('Botão {} não identificado com segurança no Mobility.'.format(title))
         control = buttons[0]
-        rect = control.client_rect()
+        rect = control.rectangle()
         if rect.width() <= 0 or rect.height() <= 0:
             raise ValueError('Área inválida para o botão {}.'.format(title))
         self.check_stop()
@@ -1398,9 +1406,12 @@ class Profile:
             if (form.wrapper_object().handle != parent.handle or self.dialogs(app)
                     or not parent.is_enabled() or not control.is_enabled() or not control.is_visible()):
                 raise ValueError('O formulário mudou antes de acionar {}.'.format(title))
+            parent.set_focus()
             self.verify(form, 'codigo_atual', code)
-            self.check_stop()
-            control.click(coords=(rect.width() // 2, rect.height() // 2))
+            self.click_center(control)
+            if not self.wait_for(lambda: self.dialogs(app) or not self.form_open(app), 5):
+                raise ValueError('A ficha permaneceu aberta após {}. Confira o produto no Mobility.'
+                                 .format(title))
             self.check_start(app)
         except Exception as error:
             if before_click is not None:
@@ -3066,7 +3077,7 @@ class LabelTab:
 class CadastroWindow:
     def __init__(self, root, private_fonts=0):
         self.root = root
-        root.title('SilviaStore | Cadastro Mobility 5.0.6')
+        root.title('SilviaStore | Cadastro Mobility 5.0.7')
         root.configure(bg=C['bg'])
         width = min(1320, root.winfo_screenwidth()-50)
         height = min(860, root.winfo_screenheight()-100)
