@@ -1,4 +1,4 @@
-# Versão 5.0.9
+# Versão 5.0.10
 """SilviaStore - Cadastro no Mobility, adaptado para Python 3.4.4 (32 bits).
 Dependencias: openpyxl 2.5.14, jdcal 1.4.1, et_xmlfile 1.0.1,
 pywinauto 0.6.8, six 1.12.0, comtypes 1.1.7 e pywin32 221 (32 bits).
@@ -22,6 +22,7 @@ import traceback
 import tempfile
 import time
 import unicodedata
+import uuid
 import webbrowser
 from bisect import bisect_right
 from contextlib import contextmanager
@@ -723,7 +724,7 @@ def run_pending(batch, profile_path, review, report, notify,
             confirmation_pending = False
             correction = {}
             try:
-                form, result = profile.prepare(app, item, stage, correction)
+                form, result = profile.prepare(app, item, stage, correction, automatic=automatic)
                 if automatic:
                     values = profile.read_snapshot(form, item['codigo_barras'])
                     result.update({key: values[field] for field, key in ROLLBACK_FIELDS.items()})
@@ -1309,7 +1310,7 @@ class Profile:
         send_keys('{ENTER}', pause=0.12)
         return self.lookup_result(app, code)
 
-    def prepare(self, app, item, stage, correction=None):
+    def prepare(self, app, item, stage, correction=None, automatic=False):
         stage('Buscando código de barras')
         dialog = self.search(app, item['codigo_barras'])
         is_new = dialog is not None
@@ -1349,7 +1350,7 @@ class Profile:
         if is_new:
             self.focus(form,'descricao_resumida')
             current = self.field(form, 'estoque', False).window_text().strip()
-        if not is_new and number(current)<0:
+        if not is_new and not automatic and number(current) < 0:
             raise ValueError('Estoque negativo: revise manualmente antes de somar a compra.')
         stock = item['quantidade'] if is_new else stock_after_receipt(current,item['quantidade'])
         stage('Preenchendo o estoque')
@@ -1724,6 +1725,26 @@ from queue import Empty, Queue
 import tkinter as tk
 from tkinter import filedialog, font, messagebox, ttk
 
+
+def downloads_directory():
+    if sys.platform == 'win32':
+        # Respeita a localização da pasta Downloads escolhida no Windows.
+        folder_id = (ctypes.c_uint32 * 4).from_buffer_copy(
+            uuid.UUID('374de290-123f-4565-9164-39c4925e467b').bytes_le)
+        path = ctypes.c_wchar_p()
+        try:
+            if ctypes.windll.shell32.SHGetKnownFolderPath(
+                    ctypes.byref(folder_id), 0, None, ctypes.byref(path)) == 0 and path.value:
+                if os.path.isdir(path.value):
+                    return path.value
+        except (AttributeError, OSError):
+            pass
+        finally:
+            if path:
+                ctypes.windll.ole32.CoTaskMemFree(path)
+    home = os.path.expanduser('~')
+    downloads = os.path.join(home, 'Downloads')
+    return downloads if os.path.isdir(downloads) else home
 
 
 # Desktop palette adapted to the reference, with solid surfaces for legacy Tk.
@@ -2137,7 +2158,8 @@ class ProductEditor:
         self.finish_cell()
         if not self.can_discard():
             return
-        name = filedialog.askopenfilename(parent=self.dialog, filetypes=[('Excel', '*.xlsx')])
+        name = filedialog.askopenfilename(parent=self.dialog, initialdir=downloads_directory(),
+                                          filetypes=[('Excel', '*.xlsx')])
         if not name:
             return
         try:
@@ -2259,7 +2281,7 @@ class ProductEditor:
 
         def load_reference():
             name = filedialog.askopenfilename(parent=dialog, filetypes=[('JSON', '*.json')])
-            if not name:
+            if not name and item['descricao']:
                 return
             try:
                 reference = import_ncm_reference(Path(name))
@@ -2622,7 +2644,7 @@ def draw_product_label(surface, model, slot, item, paint=True):
     offset = slot * (width + gap)
     name = item['descricao']
     if not name.strip():
-        raise ValueError('Inclua a descrição completa do produto na planilha.')
+        raise ValueError('Inclua a descrição completa do produto em Editar descrição e preço.')
     amount = label_price(item['venda'])
 
     def box(x, y, right, bottom):
@@ -2741,7 +2763,7 @@ class LabelTab:
     def __init__(self, window, parent):
         self.window = window
         self.root = window.root
-        self.batch = None
+        self.batch = OrderedDict()
         self.sheet_batch = None
         self.opened_job = False
         self.copies = {}
@@ -2782,12 +2804,18 @@ class LabelTab:
         self.load_button.pack(anchor='w', pady=(4, SPACE_SM))
         self.copy_hint = window.label(side, size=9, color=C['muted'])
         self.copy_hint.pack(side='bottom', anchor='w', pady=(5, 0))
+        self.edit_button = window.button(side, 'Editar descrição e preço', self.edit_product)
+        self.edit_button.pack(side='bottom', anchor='w', pady=(SPACE_SM, 0))
         copies_row = tk.Frame(side, bg=C['surface'])
         copies_row.pack(side='bottom', fill='x', pady=(SPACE_SM, 0))
         window.label(copies_row, 'Cópias').pack(side='left')
-        self.copy_entry = ttk.Entry(copies_row, textvariable=self.copy_value, width=10)
-        self.copy_entry.pack(side='left', padx=6)
+        self.minus_button = window.button(copies_row, '−', lambda: self.apply_copies(delta=-1))
+        self.minus_button.pack(side='left', padx=(6, 2))
+        self.copy_entry = ttk.Entry(copies_row, textvariable=self.copy_value, width=9)
+        self.copy_entry.pack(side='left')
         self.copy_entry.bind('<Return>', self.apply_copies)
+        self.plus_button = window.button(copies_row, '+', lambda: self.apply_copies(delta=1))
+        self.plus_button.pack(side='left', padx=(2, 6))
         self.apply_button = window.button(copies_row, 'Aplicar', self.apply_copies)
         self.apply_button.pack(side='left')
         table_frame = tk.Frame(side, bg=C['surface'])
@@ -2856,7 +2884,7 @@ class LabelTab:
             self.set_products(entries)
 
     def set_products(self, entries):
-        self.batch = [(line, item) for line, item, _ in entries]
+        self.batch = OrderedDict((line, dict(item)) for line, item, _ in entries)
         self.copies = {line: copies for line, _, copies in entries}
         self.copy_hint.configure(text='Cópias carregadas do .ldl' if self.opened_job else
                                  'Cópias iniciais = quantidade comprada')
@@ -2867,7 +2895,7 @@ class LabelTab:
             self.products.insert('', 'end', iid=str(line),
                                  values=(item['descricao'] or item['codigo_barras'], copies))
         if self.batch:
-            first = str(self.batch[0][0])
+            first = str(next(iter(self.batch)))
             self.products.selection_set(first)
             self.products.focus(first)
         self.select_product(refresh=False)
@@ -2922,12 +2950,13 @@ class LabelTab:
         self.copy_value.set(str(self.copies[line]) if line is not None else '')
         if not self.printing:
             state = 'normal' if line is not None else 'disabled'
-            self.copy_entry.configure(state=state)
-            self.apply_button.configure(state=state)
+            for control in (self.copy_entry, self.apply_button, self.minus_button,
+                            self.plus_button, self.edit_button):
+                control.configure(state=state)
             if refresh and self.selected_only.get():
                 self.reset_preview()
 
-    def apply_copies(self, event=None):
+    def apply_copies(self, event=None, delta=0):
         line = self.selected_line()
         if line is None or self.printing:
             return
@@ -2936,10 +2965,61 @@ class LabelTab:
             messagebox.showerror('Cópias por produto', 'Informe um inteiro de 0 a 999.999.999. '
                                  'Use 0 para excluir o produto da impressão.', parent=self.root)
             return
-        self.copies[line] = int(value)
-        self.copy_value.set(str(self.copies[line]))
-        self.products.set(str(line), 'copies', int(value))
-        self.reset_preview()
+        copies = min(999999999, max(0, int(value) + delta))
+        self.copies[line] = copies
+        self.copy_value.set(str(copies))
+        self.products.set(str(line), 'copies', copies)
+        self.page_index = 0
+        self.render_preview(line)
+
+    def edit_product(self):
+        line = self.selected_line()
+        if line is None or self.printing:
+            return
+        item = self.batch[line]
+        popup = tk.Toplevel(self.root)
+        popup.title('Editar etiqueta')
+        popup.transient(self.root)
+        popup.resizable(False, False)
+        panel = tk.Frame(popup, bg=C['surface'], padx=SPACE_LG, pady=SPACE_LG)
+        panel.pack(fill='both', expand=True)
+        self.window.label(panel, 'Descrição na etiqueta').pack(anchor='w')
+        description = ttk.Entry(panel, width=42)
+        description.insert(0, item['descricao'])
+        description.pack(fill='x', pady=(2, SPACE_SM))
+        self.window.label(panel, 'Preço na etiqueta (R$)').pack(anchor='w')
+        sale = ttk.Entry(panel, width=14)
+        sale.insert(0, item['venda'])
+        sale.pack(anchor='w', pady=(2, SPACE_MD))
+        actions = tk.Frame(panel, bg=C['surface'])
+        actions.pack(fill='x')
+        self.window.button(actions, 'Cancelar', popup.destroy).pack(side='left')
+
+        def apply(event=None):
+            name = description.get().strip()
+            if not name:
+                messagebox.showerror('Editar etiqueta', 'Informe a descrição da etiqueta.', parent=popup)
+                description.focus_set()
+                return
+            try:
+                amount = price(sale.get(), 'venda')
+            except ValueError as error:
+                messagebox.showerror('Editar etiqueta', str(error), parent=popup)
+                sale.focus_set()
+                return
+            self.batch[line] = dict(item, descricao=name, venda=amount)
+            self.products.set(str(line), 'name', name or item['codigo_barras'])
+            popup.destroy()
+            self.edit_button.focus_set()
+            self.page_index = 0
+            self.render_preview(line)
+
+        self.window.button(actions, 'Aplicar à etiqueta', apply, True).pack(side='right')
+        description.bind('<Return>', apply)
+        sale.bind('<Return>', apply)
+        popup.bind('<Escape>', lambda event: self.cancel_dialog(popup))
+        popup.grab_set()
+        description.focus_set()
 
     def reset_preview(self, event=None):
         self.page_index = 0
@@ -2949,15 +3029,21 @@ class LabelTab:
         self.page_index += delta
         self.render_preview()
 
-    def render_preview(self):
+    def render_preview(self, show_line=None):
         model = LABEL_MODELS[self.model_picker.current()]
         self.preview_model = model
         _, width, _, columns, gap, _ = model
         selected = self.selected_line() if self.selected_only.get() else None
-        entries = [(line, item, self.copies[line]) for line, item in (self.batch or ())
+        entries = [(line, item, self.copies[line]) for line, item in self.batch.items()
                    if self.copies[line] and (not self.selected_only.get() or line == selected)]
         self.queue = LabelQueue(entries, columns, self.by_product.get())
         queue = self.queue
+        if show_line is not None:
+            for index, (line, _, _) in enumerate(entries):
+                if line == show_line:
+                    start = queue.ends[index - 1] if index else 0
+                    self.page_index = start if queue.by_product else start // columns
+                    break
         self.error_text.set('')
         self.canvas.delete('all')
         self.canvas.xview_moveto(0)
@@ -3073,6 +3159,7 @@ class LabelTab:
     def send(self, printer, model, queue):
         self.printing = True
         readonly = (self.load_button, self.copy_entry, self.apply_button,
+                    self.minus_button, self.plus_button, self.edit_button,
                     self.model_picker, self.single_button, self.separate_button,
                     self.previous, self.next, self.print_button, self.open_job_button,
                     self.save_job_button)
@@ -3115,7 +3202,7 @@ class LabelTab:
 class CadastroWindow:
     def __init__(self, root, private_fonts=0):
         self.root = root
-        root.title('SilviaStore | Cadastro Mobility 5.0.9')
+        root.title('SilviaStore | Cadastro Mobility 5.0.10')
         root.configure(bg=C['bg'])
         width = min(1320, root.winfo_screenwidth()-50)
         height = min(860, root.winfo_screenheight()-100)
@@ -3128,6 +3215,7 @@ class CadastroWindow:
         self.settings = load_settings(settings_path())
         self.progress_animation = None
         self.progress_target = 0
+        self.progress_window = None
         self.nav_animation = None
         installed = {family.lower(): family for family in font.families(root)}
         native_font = installed.get('segoe ui') or font.Font(root=root, name='TkDefaultFont',
@@ -3969,7 +4057,8 @@ class CadastroWindow:
         if self.running or self.labels_tab.printing:
             return
         if path is None:
-            path = filedialog.askopenfilename(parent=self.root, filetypes=[('Excel', '*.xlsx')])
+            path = filedialog.askopenfilename(parent=self.root, initialdir=downloads_directory(),
+                                              filetypes=[('Excel', '*.xlsx')])
         if not path:
             return
         path = Path(path)
@@ -4193,7 +4282,39 @@ class CadastroWindow:
         self.record_activity('Gravação iniciada · {} pendentes'.format(pending))
         self.show_page('Cadastro', self.stop)
         self.feedback(self.live_stage.get())
+        self.show_recording_progress()
         Thread(target=self.work, args=(config, bool(logs), automatic, resume), daemon=True).start()
+
+    def show_recording_progress(self):
+        popup = tk.Toplevel(self.root)
+        popup.withdraw()
+        self.progress_window = popup
+        popup.title('Progresso da gravação')
+        popup.transient(self.root)
+        popup.resizable(False, False)
+        popup.protocol('WM_DELETE_WINDOW', self.close_recording_progress)
+        popup.bind('<Escape>', lambda event: self.close_recording_progress())
+        panel = tk.Frame(popup, bg=C['surface'], padx=SPACE_MD, pady=SPACE_MD)
+        panel.pack(fill='both', expand=True)
+        self.label(panel, variable=self.current_item, size=12, bold=True, wraplength=320).pack(
+            anchor='w')
+        self.label(panel, variable=self.live_stage, wraplength=320).pack(anchor='w', pady=(4, 0))
+        self.label(panel, variable=self.live_results, color=C['muted'], wraplength=320).pack(
+            anchor='w', pady=(SPACE_SM, 0))
+        self.recording_stop = self.button(panel, 'Parar lote', self.request_stop, tone='danger')
+        self.recording_stop.pack(anchor='e', pady=(SPACE_SM, 0))
+        # A janela acompanha o Cadastro sem ficar sobre o Mobility quando ele assume o foco.
+        popup.update_idletasks()
+        x = self.root.winfo_rootx() + self.root.winfo_width() - popup.winfo_reqwidth() - SPACE_LG
+        y = self.root.winfo_rooty() + SPACE_LG
+        popup.geometry('+{}+{}'.format(max(0, x), max(0, y)))
+        popup.deiconify()
+        popup.update_idletasks()
+
+    def close_recording_progress(self):
+        if self.progress_window is not None:
+            self.progress_window.destroy()
+            self.progress_window = None
 
     def work(self, config, permission, automatic, resume):
         previous = None
@@ -4324,6 +4445,7 @@ class CadastroWindow:
         self.feedback('Linha {} · {}'.format(line, message.splitlines()[0]), severity)
 
     def finish(self, kind, payload):
+        self.close_recording_progress()
         self.running = False
         self.pause_correction.pack_forget()
         for tab in ('Etiquetas', 'Configurações'):
@@ -4390,6 +4512,8 @@ class CadastroWindow:
             self.layout_review(self.page_shell.winfo_height())
         self.stop.configure(state='disabled')
         self.live_stage.set(STOPPING)
+        if self.progress_window is not None:
+            self.recording_stop.configure(state='disabled')
         self.feedback(STOPPING, 'warning')
 
     def answer(self):

@@ -80,3 +80,9 @@ Em Tk no Linux, foram exercitados a abertura a 1366 × 768, o painel de revisão
 O fluxo desktop usa quatro etapas com cabeçalho fixo. A troca é imediata e o foco segue para a ação da tela. A barra mantém o padrão E55/H97 e a alternativa estática com movimento reduzido. Revisão, parada e gravação incerta têm feedback textual.
 
 Em Windows com Tk 8.6.17 foram exercitadas as quatro etapas, a ação de verificar gravação, a fonte padrão do Tk e o progresso com animações desativadas. A gramática Python 3.4 foi validada. A gravação, a interrupção durante revisão e a retomada foram simuladas. Continuam pendentes a validação visual e de teclado no Win7, a leitura com OpenPyXL 2.5.14 e o teste com o Mobility real.
+
+## Cadastro Mobility 5.0.10
+
+A janela de progresso usa o texto da etapa e a contagem real de produtos gravados. Ela acompanha o Cadastro sem bloquear a interface e fecha ao final do lote. A edição de etiquetas e a mudança de cópias atualizam a prévia na fileira do produto selecionado quando ele tem cópias.
+
+Em Linux com Tk 9.0.4, foram exercitados a janela de progresso, o fechamento sem parar o lote, a parada pela janela, os controles de cópias no tamanho mínimo e a edição com prévia simulada. O Windows 7, o Mobility e a impressora física ainda precisam de validação.
